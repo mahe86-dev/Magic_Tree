@@ -404,17 +404,18 @@ function bootstrap(): void {
     async onSelectSpecies(species) {
       if (species === state.species) return;
       const confirmed = await hud.showConfirmDialog(
-        'Mit der Auswahl einer neuen Kategorie wird der aktuelle Baum gelöscht. Fortfahren?'
+        'Mit der Auswahl einer neuen Kategorie wird der aktuelle Baum inkl. aller platzierten Objekte gelöscht. Fortfahren?'
       );
       if (!confirmed) return;
 
+      objectManager.clear();
       state.setSpecies(species);
       currentSketch = createPresetSketch(species);
       sketchHistory.length = 0;
       editOverlay.setSketch(currentSketch);
       rebuildTree(species, currentSketch, state.treeSeed);
-      persistScene();
-      hud.showToast('Baumart gewechselt');
+      syncObjectMeta();
+      hud.showToast('Baumart gewechselt — alle Objekte zurückgesetzt');
     },
 
     onSelectTreeBrush(brush) {

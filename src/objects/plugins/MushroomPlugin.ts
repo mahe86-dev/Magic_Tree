@@ -22,6 +22,20 @@ type MushroomVariety = 'fly-agaric' | 'chanterelle' | 'porcini';
  * Profilpunkte laufen strikt von unten/innen -> Außenrand -> oben/Mitte,
  * damit alle Normalen der LatheGeometry sauber nach außen zeigen und kein Hohlraum entsteht.
  */
+/** Exakte Außenhöhe des Fliegenpilz-Huts für gegebenen Radius r, damit weiße Punkte sauber aufliegen */
+function sampleFlyAgaricCapY(r: number): number {
+  if (r <= 0.088) {
+    const t = r / 0.088;
+    return 0.148 + (0.14 - 0.148) * t;
+  }
+  if (r <= 0.165) {
+    const t = (r - 0.088) / (0.165 - 0.088);
+    return 0.14 + (0.098 - 0.14) * t;
+  }
+  const t = Math.min(1, (r - 0.165) / (0.205 - 0.165));
+  return 0.098 + (0.032 - 0.098) * t;
+}
+
 function createFlyAgaricCapGeom(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(
     [
@@ -194,12 +208,24 @@ function buildGroundMushroomInstance(
         cap.castShadow = true;
         mGroup.add(cap);
 
-        for (let d = 0; d < 6; d++) {
-          const a = (d / 6) * Math.PI * 2 + randRange(rng, -0.25, 0.25);
-          const r = randRange(rng, 0.05, 0.14);
+        // Weiße Fliegenpilz-Punkte bündig & flach in die geschlossene Hut-Oberfläche einbetten
+        const crownDot = new THREE.Mesh(spotGeom, dotMat);
+        crownDot.position.set(randRange(rng, -0.02, 0.02), 0.23 + 0.143, randRange(rng, -0.02, 0.02));
+        crownDot.scale.set(1.0, 0.32, 1.0);
+        mGroup.add(crownDot);
+
+        for (let d = 0; d < 7; d++) {
+          const a = (d / 7) * Math.PI * 2 + randRange(rng, -0.22, 0.22);
+          const r = d % 2 === 0 ? randRange(rng, 0.072, 0.118) : randRange(rng, 0.128, 0.162);
+          const surfY = sampleFlyAgaricCapY(r);
           const dot = new THREE.Mesh(spotGeom, dotMat);
-          dot.position.set(Math.cos(a) * r, 0.23 + (0.14 - r * 0.52), Math.sin(a) * r);
-          dot.scale.set(1, 0.48, 1);
+          // Leicht nach innen versetzen (radial + vertikal), sodass nur die glatte weiße Kuppe bündig herausschaut
+          const radialInset = r * 0.96;
+          dot.position.set(Math.cos(a) * radialInset, 0.23 + surfY - 0.003, Math.sin(a) * radialInset);
+          const tilt = (r / 0.2) * 0.62;
+          dot.rotation.set(Math.sin(a) * tilt, 0, -Math.cos(a) * tilt);
+          const ds = randRange(rng, 0.85, 1.1);
+          dot.scale.set(ds, 0.34, ds);
           mGroup.add(dot);
         }
         group.add(mGroup);
