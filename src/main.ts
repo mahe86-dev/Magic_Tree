@@ -4,7 +4,8 @@ import {
   AppState,
   type BaukastenFilterCategory,
   type SerializedScene,
-  type SkyMood
+  type SkyMood,
+  type WeatherType
 } from './core/AppState';
 import { SceneManager } from './core/SceneManager';
 import { WindSystem } from './core/WindSystem';
@@ -25,7 +26,9 @@ import {
 } from './environment/CloudSystem';
 import { GroundClearing } from './environment/GroundClearing';
 import { MIST_SPHERE_RADIUS, MistSystem } from './environment/MistSystem';
+import { RAINBOW_SPHERE_RADIUS, RainbowSystem } from './environment/RainbowSystem';
 import { SkySystem } from './environment/SkySystem';
+import { WeatherSystem } from './environment/WeatherSystem';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
 import type { PlacementPayload } from './objects/types';
@@ -34,7 +37,15 @@ import { generateTreeFromSketch } from './tree/TreeGenerator';
 import type { GeneratedTree, TreeSketchData, TreeSpeciesId } from './tree/types';
 import { HudController } from './ui/HudController';
 
-const GROUND_ONLY_PLUGIN_IDS = new Set(['bluebell', 'sunflower', 'tulip', 'daisy']);
+const GROUND_ONLY_PLUGIN_IDS = new Set([
+  'bluebell',
+  'sunflower',
+  'tulip',
+  'daisy',
+  'fawn',
+  'doe',
+  'stag'
+]);
 const CATEGORY_TOAST_LABELS: Record<BaukastenFilterCategory, string> = {
   all: 'Alle Baukasten-Objekte',
   animals: 'Alle Tiere',
@@ -58,7 +69,11 @@ function bootstrap(): void {
   const skySystem = new SkySystem(sceneManager.scene);
   const cloudSystem = new CloudSystem(sceneManager.scene);
   const mistSystem = new MistSystem(sceneManager.scene);
+  const rainbowSystem = new RainbowSystem(sceneManager.scene);
   const groundClearing = new GroundClearing(sceneManager.scene, wind);
+  const weatherSystem = new WeatherSystem(sceneManager.scene, (x, z) =>
+    groundClearing.getHeightAt(x, z)
+  );
   sceneManager.setGroundHeightProvider((x, z) => groundClearing.getHeightAt(x, z));
 
   let currentTree: GeneratedTree | null = null;
@@ -98,7 +113,11 @@ function bootstrap(): void {
     persistScene();
   };
 
-  const applySkyAndClouds = (rebuildClouds = false, rebuildMist = false): void => {
+  const applySkyAndClouds = (
+    rebuildClouds = false,
+    rebuildMist = false,
+    rebuildRainbows = false
+  ): void => {
     const bloomStrength = skySystem.applyState(state.sky);
     sceneManager.postProcessing.setBloomStrength(bloomStrength);
     const palette = skySystem.getCloudPalette();
@@ -112,6 +131,13 @@ function bootstrap(): void {
     } else {
       mistSystem.updatePalette(palette);
     }
+    if (rebuildRainbows) {
+      rainbowSystem.syncRainbows(state.sky.rainbows, skySystem.isNightLike());
+    } else {
+      rainbowSystem.setNightMode(skySystem.isNightLike());
+    }
+    weatherSystem.setWeather(state.sky.weather ?? 'none');
+    groundClearing.setSnowTarget(state.sky.weather === 'snow');
   };
 
   const rebuildTree = (species: TreeSpeciesId, sketch: TreeSketchData, seed: number): void => {
@@ -277,6 +303,59 @@ function bootstrap(): void {
       applySkyAndClouds(false, true);
       persistScene();
       hud.showToast('🌫️ Nebelschwaden hinzugefügt');
+    },
+
+    onSkyRainbowStrokeComplete(stroke: ScreenPoint[]) {
+      if (stroke.length < 2) return;
+      const { width, height } = editOverlay.getSize();
+      const startCoord = mapScreenToSkySpherical(
+        stroke[0],
+        sceneManager.camera,
+        width,
+        height,
+        RAINBOW_SPHERE_RADIUS,
+        0.02
+      );
+      const endCoord = mapScreenToSkySpherical(
+        stroke[stroke.length - 1],
+        sceneManager.camera,
+        width,
+        height,
+        RAINBOW_SPHERE_RADIUS,
+        0.02
+      );
+
+      let maxEl = Math.max(startCoord.elevation, endCoord.elevation);
+      for (const sp of stroke) {
+        const c = mapScreenToSkySpherical(
+          sp,
+          sceneManager.camera,
+          width,
+          height,
+          RAINBOW_SPHERE_RADIUS,
+          0.02
+        );
+        if (c.elevation > maxEl) maxEl = c.elevation;
+      }
+
+      let deltaAz = endCoord.azimuth - startCoord.azimuth;
+      while (deltaAz > Math.PI) deltaAz -= Math.PI * 2;
+      while (deltaAz < -Math.PI) deltaAz += Math.PI * 2;
+
+      const baseElevation = Math.min(startCoord.elevation, endCoord.elevation);
+      const autoPeak = baseElevation + Math.max(0.32, Math.abs(deltaAz) * 0.42);
+      const peakElevation = Math.min(1.42, Math.max(maxEl, autoPeak));
+
+      state.sky.rainbows.push({
+        id: `rainbow-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        startAzimuth: startCoord.azimuth,
+        endAzimuth: endCoord.azimuth,
+        baseElevation,
+        peakElevation
+      });
+      applySkyAndClouds(false, false, true);
+      persistScene();
+      hud.showToast('🌈 Regenbogen hinzugefügt');
     }
   });
 
@@ -440,22 +519,39 @@ function bootstrap(): void {
       state.sky.body =
         mood === 'moonlit' ? 'moon' : mood === 'day' || mood === 'dawn' ? 'sun' : state.sky.body;
       state.emit();
-      applySkyAndClouds(false, false);
+      applySkyAndClouds(false, false, false);
       persistScene();
+    },
+
+    onSelectWeather(weather: WeatherType) {
+      state.sky.weather = weather;
+      state.emit();
+      weatherSystem.setWeather(weather);
+      groundClearing.setSnowTarget(weather === 'snow');
+      persistScene();
+      const label = weather === 'rain' ? '🌧️ Regen aktiviert' : weather === 'snow' ? '❄️ Schneefall aktiviert' : '✨ Klares Wetter';
+      hud.showToast(label);
     },
 
     onClearClouds() {
       state.sky.clouds = [];
-      applySkyAndClouds(true, false);
+      applySkyAndClouds(true, false, false);
       persistScene();
       hud.showToast('Wolken gelöscht');
     },
 
     onClearMist() {
       state.sky.mist = [];
-      applySkyAndClouds(false, true);
+      applySkyAndClouds(false, true, false);
       persistScene();
       hud.showToast('Nebelschwaden gelöscht');
+    },
+
+    onClearRainbows() {
+      state.sky.rainbows = [];
+      applySkyAndClouds(false, false, true);
+      persistScene();
+      hud.showToast('Regenbogen gelöscht');
     },
 
     onSetWindStrength(value) {
@@ -528,12 +624,14 @@ function bootstrap(): void {
       ...state.sky,
       ...(saved.sky ?? {}),
       clouds: saved.sky?.clouds ?? [],
-      mist: saved.sky?.mist ?? []
+      mist: saved.sky?.mist ?? [],
+      rainbows: saved.sky?.rainbows ?? [],
+      weather: saved.sky?.weather ?? 'none'
     };
     currentSketch = saved.sketch ?? createPresetSketch(state.species);
 
     editOverlay.setSketch(currentSketch);
-    applySkyAndClouds(true, true);
+    applySkyAndClouds(true, true, true);
     rebuildTree(state.species, currentSketch, state.treeSeed);
     objectManager.loadSerialized(saved.objects ?? []);
     state.objectCount = objectManager.getCount();
@@ -548,7 +646,9 @@ function bootstrap(): void {
   } else {
     state.sky.clouds = createDefaultClouds();
     state.sky.mist = [];
-    applySkyAndClouds(true, true);
+    state.sky.rainbows = [];
+    state.sky.weather = 'none';
+    applySkyAndClouds(true, true, true);
     currentSketch = createPresetSketch('oak');
     editOverlay.setSketch(currentSketch);
     rebuildTree('oak', currentSketch, state.treeSeed);
@@ -574,6 +674,9 @@ function bootstrap(): void {
     skySystem.update(wind.elapsed);
     cloudSystem.update(dt, wind);
     mistSystem.update(dt, wind.elapsed, wind);
+    rainbowSystem.update(wind.elapsed);
+    weatherSystem.update(dt, wind.elapsed, wind);
+    groundClearing.update(dt);
     objectManager.update(dt, wind.elapsed);
     sceneManager.update(dt);
     sceneManager.render();

@@ -5,7 +5,8 @@ export type EditTab = 'tree' | 'objects' | 'sky';
 export type TreeBrushMode = 'canopy' | 'trunk';
 export type SkyBodyType = 'moon' | 'sun';
 export type SkyMood = 'moonlit' | 'twilight' | 'dawn' | 'day';
-export type SkyTool = 'celestial' | 'clouds' | 'mist';
+export type SkyTool = 'celestial' | 'clouds' | 'mist' | 'rainbow';
+export type WeatherType = 'none' | 'rain' | 'snow';
 export type BaukastenFilterCategory = 'all' | 'animals' | 'mushrooms' | 'plants' | 'magic';
 
 export interface CloudStrokeData {
@@ -20,6 +21,14 @@ export interface MistStrokeData {
   seed: number;
 }
 
+export interface RainbowData {
+  id: string;
+  startAzimuth: number;
+  endAzimuth: number;
+  baseElevation: number;
+  peakElevation: number;
+}
+
 export interface SkyStateData {
   body: SkyBodyType;
   mood: SkyMood;
@@ -27,6 +36,8 @@ export interface SkyStateData {
   elevation: number; // Radians above horizon (0.08..1.5)
   clouds: CloudStrokeData[];
   mist: MistStrokeData[];
+  rainbows: RainbowData[];
+  weather: WeatherType;
 }
 
 export interface SerializedPlacedObject {
@@ -90,7 +101,9 @@ export class AppState {
     azimuth: -0.45,
     elevation: 0.46,
     clouds: [],
-    mist: []
+    mist: [],
+    rainbows: [],
+    weather: 'none'
   };
 
   public getSnapshot(): AppStateSnapshot {
@@ -107,7 +120,8 @@ export class AppState {
       sky: {
         ...this.sky,
         clouds: this.sky.clouds.map((c) => ({ ...c, points: [...c.points] })),
-        mist: this.sky.mist.map((m) => ({ ...m, points: [...m.points] }))
+        mist: this.sky.mist.map((m) => ({ ...m, points: [...m.points] })),
+        rainbows: this.sky.rainbows.map((r) => ({ ...r }))
       },
       windStrength: this.windStrength,
       objectCount: this.objectCount,

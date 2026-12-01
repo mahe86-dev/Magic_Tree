@@ -13,6 +13,7 @@ export interface EditOverlayCallbacks {
   onSkyCelestialDrag: (pt: ScreenPoint, isFinal: boolean) => void;
   onSkyCloudStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyMistStrokeComplete: (stroke: ScreenPoint[]) => void;
+  onSkyRainbowStrokeComplete: (stroke: ScreenPoint[]) => void;
 }
 
 /**
@@ -213,6 +214,33 @@ export class EditOverlay {
           ctx.lineTo(this.liveScreenStroke[i].x, this.liveScreenStroke[i].y);
         }
         ctx.stroke();
+
+        // Bei Rehen Pfeilspitze am Linienende (Kopf-Richtung) anzeigen
+        if (
+          state.activeObjectTool === 'fawn' ||
+          state.activeObjectTool === 'doe' ||
+          state.activeObjectTool === 'stag'
+        ) {
+          const start = this.liveScreenStroke[0];
+          const end = this.liveScreenStroke[this.liveScreenStroke.length - 1];
+          const dist = Math.hypot(end.x - start.x, end.y - start.y);
+          if (dist > 14) {
+            const angle = Math.atan2(end.y - start.y, end.x - start.x);
+            const headLen = 14;
+            ctx.beginPath();
+            ctx.moveTo(end.x, end.y);
+            ctx.lineTo(
+              end.x - headLen * Math.cos(angle - 0.5),
+              end.y - headLen * Math.sin(angle - 0.5)
+            );
+            ctx.moveTo(end.x, end.y);
+            ctx.lineTo(
+              end.x - headLen * Math.cos(angle + 0.5),
+              end.y - headLen * Math.sin(angle + 0.5)
+            );
+            ctx.stroke();
+          }
+        }
       }
     }
 
@@ -235,6 +263,30 @@ export class EditOverlay {
       for (let i = 1; i < this.liveScreenStroke.length; i++) {
         ctx.lineTo(this.liveScreenStroke[i].x, this.liveScreenStroke[i].y);
       }
+      ctx.stroke();
+    } else if (state.skyTool === 'rainbow' && this.liveScreenStroke.length > 1) {
+      const start = this.liveScreenStroke[0];
+      const end = this.liveScreenStroke[this.liveScreenStroke.length - 1];
+      let minY = Math.min(start.y, end.y);
+      for (const p of this.liveScreenStroke) {
+        if (p.y < minY) minY = p.y;
+      }
+      const spanX = Math.abs(end.x - start.x);
+      const peakY = Math.min(minY, (start.y + end.y) * 0.5 - Math.max(60, spanX * 0.35));
+      const midX = (start.x + end.x) * 0.5;
+      const grad = ctx.createLinearGradient(midX, peakY - 12, midX, peakY + 18);
+      grad.addColorStop(0, 'rgba(255, 86, 86, 0.78)');
+      grad.addColorStop(0.25, 'rgba(255, 224, 72, 0.78)');
+      grad.addColorStop(0.55, 'rgba(72, 232, 134, 0.78)');
+      grad.addColorStop(0.8, 'rgba(72, 158, 255, 0.78)');
+      grad.addColorStop(1, 'rgba(164, 92, 255, 0.78)');
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.quadraticCurveTo(midX, peakY * 2 - (start.y + end.y) * 0.5, end.x, end.y);
       ctx.stroke();
     } else if (state.skyTool === 'celestial' && this.liveScreenStroke.length > 0) {
       const last = this.liveScreenStroke[this.liveScreenStroke.length - 1];
@@ -315,6 +367,10 @@ export class EditOverlay {
         return 'rgba(164, 220, 255, 0.9)';
       case 'squirrel':
         return 'rgba(240, 136, 72, 0.92)';
+      case 'fawn':
+      case 'doe':
+      case 'stag':
+        return 'rgba(224, 154, 96, 0.92)';
       case 'firefly':
         return 'rgba(250, 240, 118, 0.45)';
       case 'erase':
@@ -398,6 +454,8 @@ export class EditOverlay {
           this.callbacks.onSkyCloudStrokeComplete(screenStroke);
         } else if (state.skyTool === 'mist') {
           this.callbacks.onSkyMistStrokeComplete(screenStroke);
+        } else if (state.skyTool === 'rainbow') {
+          this.callbacks.onSkyRainbowStrokeComplete(screenStroke);
         }
       }
     };

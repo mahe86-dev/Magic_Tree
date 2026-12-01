@@ -347,7 +347,9 @@ export function mapStrokeToSurfaceHits(
 ): SurfaceHit[] {
   if (stroke.length === 0 || targets.length === 0) return [];
 
-  const sampleCount = Math.min(14, Math.max(1, Math.ceil(stroke.length / 3)));
+  // Bei Strichen >= 2 Punkte immer mindestens Start und Ende prüfen (wichtig z. B. für Reh-Orientierung)
+  const sampleCount =
+    stroke.length === 1 ? 1 : Math.min(14, Math.max(2, Math.ceil(stroke.length / 3)));
   const hits: SurfaceHit[] = [];
 
   for (let i = 0; i < sampleCount; i++) {

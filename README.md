@@ -6,11 +6,11 @@ Eine rein code-basierte 3D-Web-App (Vite + TypeScript + Three.js) ohne externe T
 - **2D → 3D Baum-Editor:** Groben Kronen-Umriss sowie beliebig viele Stamm- & Hauptast-Linien zeichnen und automatisch ein passendes 3D-Baummodell erzeugen.
 - **4 Baumarten:** Alte Märchen-Eiche, Trauerweide (mit im Wind wehenden Zweigvorhängen), Kiefer/Tanne und Birke (mit prozeduraler Birkenrinde).
 - **Modularer Baukasten (gruppiert & leicht erweiterbar):**
-  - **Tiere:** Eule (Blinzeln & Kopfdrehen), Spatzen (Ast-zu-Ast-Flug), Eichhörnchen (Schwanzwippen, Knabbern & Ast-Hüpfen)
+  - **Tiere:** Eule (Blinzeln & Kopfdrehen), Spatzen (Ast-zu-Ast-Flug), Eichhörnchen (Schwanzwippen, Knabbern & Ast-Hüpfen), Rehkitz (mit weißen Bambi-Punkten), Reh (♀) und Hirsch (♂ mit Geweih)
   - **Pilze:** Fliegenpilz, Pfifferling, Steinpilz, Baumpilz
-  - **Pflanzen:** Lianen, feines Moos (auf Baum, Boden & Steinen), Glockenblume, Sonnenblume, Märchen-Tulpe, Margerite
+  - **Pflanzen:** Lianen (hängend oder als Girlandenbögen zwischen Ästen), feines Moos (auf Baum, Boden & Steinen), Glockenblume, Sonnenblume, Märchen-Tulpe, Margerite
   - **Magie:** Leuchtende Glühwürmchen-Schwärme
-- **Himmel & Atmosphäre:** 4 Lichtstimmungen (*Mondnacht*, *Dämmerung*, *Morgenlicht*, *Märchen-Tag*), frei positionierbare Sonne/Mond mit dynamischem 3D-Licht, malbare Wolkenfelder & transparente Nebelschwaden sowie simulierter Wind.
+- **Himmel, Wetter & Atmosphäre:** 4 Lichtstimmungen (*Mondnacht*, *Dämmerung*, *Morgenlicht*, *Märchen-Tag*), frei positionierbare Sonne/Mond mit dynamischem 3D-Licht, malbare Wolkenfelder, transparente Nebelschwaden, leuchtende Regenbögen sowie animierter Regen & Schnee im simulierten Wind.
 - **Speichern & Export:** Automatisches Speichern im Browser (`localStorage`), PNG-Screenshot sowie JSON-Export/-Import.
 
 ## Lokal starten

@@ -6,12 +6,15 @@ import { createDefaultObjectRegistry } from '../src/objects/plugins';
 import type { SceneObjectPlugin } from '../src/objects/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
-  it('enthält alle 14 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
+  it('enthält alle 17 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
     const registry = createDefaultObjectRegistry();
     expect(registry.getByCategory('animals').map((p) => p.id)).toEqual([
       'owl',
       'sparrow',
-      'squirrel'
+      'squirrel',
+      'fawn',
+      'doe',
+      'stag'
     ]);
     expect(registry.getByCategory('mushrooms').map((p) => p.id)).toEqual([
       'mushroom',
@@ -55,6 +58,25 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     // Pflanzen bleiben vollständig erhalten!
     expect(manager.getCountByCategory('plants')).toBe(2);
     expect(manager.getCount()).toBe(2);
+    manager.clear();
+  });
+
+  it('richtet ein Reh exakt entlang der gezeichneten Linie (Start=Schwanz -> Ende=Kopf) aus', () => {
+    const registry = createDefaultObjectRegistry();
+    const scene = new THREE.Scene();
+    const manager = new SceneObjectManager(scene, registry, {
+      getSkeleton: () => null,
+      wind: new WindSystem(),
+      isNight: () => false
+    });
+
+    const tailHit = { position: new THREE.Vector3(0, 0, 0), normal: new THREE.Vector3(0, 1, 0) };
+    const headHit = { position: new THREE.Vector3(2, 0, 0), normal: new THREE.Vector3(0, 1, 0) };
+    const stag = manager.spawnFromPlacement('stag', { surfaceHits: [tailHit, headHit] }, 42);
+
+    expect(stag).not.toBeNull();
+    // Richtung +X entspricht atan2(2, 0) = +PI/2
+    expect(stag!.object3D.rotation.y).toBeCloseTo(Math.PI / 2, 3);
     manager.clear();
   });
 
