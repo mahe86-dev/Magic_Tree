@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Local & Editor files
+.env
+.env.*
+*.local
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

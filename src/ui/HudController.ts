@@ -1,0 +1,653 @@
+import type {
+  AppStateSnapshot,
+  BaukastenFilterCategory,
+  EditTab,
+  SkyBodyType,
+  SkyMood,
+  SkyTool,
+  TreeBrushMode
+} from '../core/AppState';
+import type { ObjectRegistry } from '../objects/ObjectRegistry';
+import { SPECIES_CONFIGS, SPECIES_LIST } from '../tree/species';
+import type { TreeSpeciesId } from '../tree/types';
+
+export interface HudActions {
+  onToggleMode: (mode: 'view' | 'edit') => void;
+  onSelectEditTab: (tab: EditTab) => void;
+  onSelectSpecies: (species: TreeSpeciesId) => void;
+  onSelectTreeBrush: (brush: TreeBrushMode) => void;
+  onUndoSketchStroke: () => void;
+  onClearSketch: () => void;
+  onLoadPresetSketch: () => void;
+  onGenerateTree: (newSeed: boolean) => void;
+  onSelectObjectCategory: (category: BaukastenFilterCategory) => void;
+  onSelectObjectTool: (toolId: string) => void;
+  onSetEditAngle: (angleDeg: number) => void;
+  onUndoObject: () => void;
+  onClearObjectsInActiveCategory: () => void;
+  onSelectSkyTool: (tool: SkyTool) => void;
+  onSelectSkyBody: (body: SkyBodyType) => void;
+  onSelectSkyMood: (mood: SkyMood) => void;
+  onClearClouds: () => void;
+  onClearMist: () => void;
+  onSetWindStrength: (value: number) => void;
+  onQuickToggleDayNight: () => void;
+  onTakeScreenshot: () => void;
+  onExportJson: () => void;
+  onImportJson: (jsonText: string) => void;
+}
+
+const MOOD_OPTIONS: Array<{ id: SkyMood; label: string; icon: string }> = [
+  { id: 'moonlit', label: 'Mondnacht', icon: '🌙' },
+  { id: 'twilight', label: 'Dämmerung', icon: '🌅' },
+  { id: 'dawn', label: 'Morgenlicht', icon: '🌤️' },
+  { id: 'day', label: 'Märchen-Tag', icon: '☀️' }
+];
+
+const CATEGORY_OPTIONS: Array<{
+  id: BaukastenFilterCategory;
+  label: string;
+  clearLabel: string;
+}> = [
+  { id: 'all', label: '✨ Alle', clearLabel: 'Alles leeren' },
+  { id: 'animals', label: '🐾 Tiere', clearLabel: 'Tiere leeren' },
+  { id: 'mushrooms', label: '🍄 Pilze', clearLabel: 'Pilze leeren' },
+  { id: 'plants', label: '🌿 Pflanzen', clearLabel: 'Pflanzen leeren' },
+  { id: 'magic', label: '💫 Magie', clearLabel: 'Magie leeren' }
+];
+
+/**
+ * Steuert das gesamte Desktop- & Touch-optimierte HUD.
+ * Unterstützt kategorisierte Baukasten-Gruppen, kontextbezogenes Leeren sowie
+ * ein frei verschieb- und einklappbares Edit-Dock.
+ */
+export class HudController {
+  private readonly toastEl: HTMLDivElement;
+  private readonly fileInput: HTMLInputElement;
+  private toastTimer: number | null = null;
+
+  // Persistente Dock-Position & Einklapp-Zustand über Re-Renders hinweg
+  private dockOffsetX = 0;
+  private dockOffsetY = 0;
+  private dockCollapsed = false;
+  private lastState: AppStateSnapshot | null = null;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly registry: ObjectRegistry,
+    private readonly actions: HudActions
+  ) {
+    this.toastEl = document.createElement('div');
+    this.toastEl.className = 'toast';
+    document.body.appendChild(this.toastEl);
+
+    this.fileInput = document.createElement('input');
+    this.fileInput.type = 'file';
+    this.fileInput.accept = 'application/json,.json';
+    this.fileInput.className = 'hidden-input';
+    this.fileInput.addEventListener('change', async () => {
+      const file = this.fileInput.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      this.actions.onImportJson(text);
+      this.fileInput.value = '';
+    });
+    document.body.appendChild(this.fileInput);
+  }
+
+  public showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.add('visible');
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.remove('visible');
+    }, 2400);
+  }
+
+  public showConfirmDialog(message: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+
+      const card = document.createElement('div');
+      card.className = 'modal-card';
+      card.setAttribute('role', 'dialog');
+      card.setAttribute('aria-modal', 'true');
+
+      const text = document.createElement('p');
+      text.className = 'modal-message';
+      text.textContent = message;
+      card.appendChild(text);
+
+      const actions = document.createElement('div');
+      actions.className = 'modal-actions';
+
+      const cleanup = (result: boolean) => {
+        window.removeEventListener('keydown', onKeyDown);
+        backdrop.remove();
+        resolve(result);
+      };
+
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') cleanup(false);
+        if (e.key === 'Enter') cleanup(true);
+      };
+
+      const cancelBtn = this.createBtn('Abbrechen', '', () => cleanup(false));
+      const okBtn = this.createBtn('OK', 'primary', () => cleanup(true));
+
+      actions.appendChild(cancelBtn);
+      actions.appendChild(okBtn);
+      card.appendChild(actions);
+      backdrop.appendChild(card);
+
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) cleanup(false);
+      });
+
+      window.addEventListener('keydown', onKeyDown);
+      document.body.appendChild(backdrop);
+      okBtn.focus();
+    });
+  }
+
+  public render(state: AppStateSnapshot): void {
+    this.lastState = state;
+    this.root.innerHTML = '';
+
+    if (state.mode === 'view') {
+      this.renderViewMode(state);
+    } else {
+      this.renderEditMode(state);
+    }
+  }
+
+  private renderViewMode(state: AppStateSnapshot): void {
+    const speciesCfg = SPECIES_CONFIGS[state.species];
+
+    const topBar = document.createElement('div');
+    topBar.className = 'hud-top-bar';
+
+    const brand = document.createElement('div');
+    brand.className = 'glass-panel brand-pill';
+    brand.innerHTML = `
+      <span class="brand-title">✨ Magic Tree</span>
+      <span class="brand-sub">${speciesCfg.icon} ${speciesCfg.name}</span>
+    `;
+    topBar.appendChild(brand);
+
+    const actionsPanel = document.createElement('div');
+    actionsPanel.className = 'glass-panel quick-actions';
+
+    const windWrap = document.createElement('label');
+    windWrap.className = 'wind-inline';
+    windWrap.title = 'Windstärke anpassen';
+    windWrap.innerHTML = `<span>🍃</span>`;
+    const windSlider = document.createElement('input');
+    windSlider.type = 'range';
+    windSlider.min = '0';
+    windSlider.max = '1.4';
+    windSlider.step = '0.05';
+    windSlider.value = String(state.windStrength);
+    windSlider.setAttribute('aria-label', 'Windstärke');
+    windSlider.addEventListener('input', () => {
+      this.actions.onSetWindStrength(Number(windSlider.value));
+    });
+    windWrap.appendChild(windSlider);
+    actionsPanel.appendChild(windWrap);
+
+    actionsPanel.appendChild(
+      this.createBtn(
+        state.sky.body === 'moon' ? '☀️' : '🌙',
+        'icon-only',
+        () => this.actions.onQuickToggleDayNight(),
+        state.sky.body === 'moon' ? 'Auf Sonne / Tag umschalten' : 'Auf Mond / Nacht umschalten'
+      )
+    );
+    actionsPanel.appendChild(
+      this.createBtn('📸', 'icon-only', () => this.actions.onTakeScreenshot(), 'PNG-Screenshot speichern')
+    );
+    actionsPanel.appendChild(
+      this.createBtn('💾', 'icon-only', () => this.actions.onExportJson(), 'Szene als JSON exportieren')
+    );
+    actionsPanel.appendChild(
+      this.createBtn('📂', 'icon-only', () => this.fileInput.click(), 'Szene aus JSON importieren')
+    );
+
+    topBar.appendChild(actionsPanel);
+    this.root.appendChild(topBar);
+
+    const bottomBar = document.createElement('div');
+    bottomBar.className = 'view-bottom-bar';
+    const editBtn = this.createBtn(
+      '✏️ Edit Mode (2D gestalten)',
+      'primary cta-edit-btn',
+      () => this.actions.onToggleMode('edit')
+    );
+    bottomBar.appendChild(editBtn);
+    this.root.appendChild(bottomBar);
+  }
+
+  private renderEditMode(state: AppStateSnapshot): void {
+    const topWrap = document.createElement('div');
+    topWrap.style.display = 'flex';
+    topWrap.style.flexDirection = 'column';
+    topWrap.style.width = '100%';
+
+    const topBar = document.createElement('div');
+    topBar.className = 'hud-top-bar';
+
+    const tabs = document.createElement('div');
+    tabs.className = 'glass-panel edit-tabs';
+    const tabDefs: Array<{ id: EditTab; label: string }> = [
+      { id: 'tree', label: '🌳 Baum' },
+      { id: 'objects', label: '✨ Baukasten' },
+      { id: 'sky', label: '🌙 Himmel' }
+    ];
+    for (const t of tabDefs) {
+      tabs.appendChild(
+        this.createBtn(
+          t.label,
+          state.editTab === t.id ? 'active' : '',
+          () => this.actions.onSelectEditTab(t.id)
+        )
+      );
+    }
+    topBar.appendChild(tabs);
+
+    const doneBtn = this.createBtn('✓ Fertig (3D ansehen)', 'primary', () =>
+      this.actions.onToggleMode('view')
+    );
+    topBar.appendChild(doneBtn);
+    topWrap.appendChild(topBar);
+
+    const hint = document.createElement('div');
+    hint.className = 'hint-banner';
+    hint.textContent = this.getActiveHint(state);
+    topWrap.appendChild(hint);
+
+    this.root.appendChild(topWrap);
+
+    // Verschiebbares & einklappbares Werkzeug-Dock
+    const dock = document.createElement('div');
+    dock.className = `glass-panel edit-dock${this.dockCollapsed ? ' collapsed' : ''}`;
+    this.applyDockTransform(dock);
+
+    const header = this.createDockDragHeader(dock, state);
+    dock.appendChild(header);
+
+    if (!this.dockCollapsed) {
+      if (state.editTab === 'tree') {
+        this.populateTreeDock(dock, state);
+      } else if (state.editTab === 'objects') {
+        this.populateObjectsDock(dock, state);
+      } else {
+        this.populateSkyDock(dock, state);
+      }
+    }
+
+    this.root.appendChild(dock);
+  }
+
+  private createDockDragHeader(dock: HTMLElement, state: AppStateSnapshot): HTMLElement {
+    const header = document.createElement('div');
+    header.className = 'dock-drag-header';
+
+    const titleMap: Record<EditTab, string> = {
+      tree: '⋮⋮ Baum-Werkzeuge (verschieben)',
+      objects: '⋮⋮ Baukasten (verschieben)',
+      sky: '⋮⋮ Himmel-Werkzeuge (verschieben)'
+    };
+
+    const grip = document.createElement('span');
+    grip.className = 'dock-drag-grip';
+    grip.textContent = titleMap[state.editTab];
+    header.appendChild(grip);
+
+    const btns = document.createElement('div');
+    btns.className = 'dock-header-btns';
+
+    if (Math.abs(this.dockOffsetX) > 4 || Math.abs(this.dockOffsetY) > 4) {
+      const resetPosBtn = document.createElement('button');
+      resetPosBtn.type = 'button';
+      resetPosBtn.className = 'dock-mini-btn';
+      resetPosBtn.textContent = '↺ Mitte';
+      resetPosBtn.title = 'Panel zurück in die Mitte setzen';
+      resetPosBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      resetPosBtn.addEventListener('click', () => {
+        this.dockOffsetX = 0;
+        this.dockOffsetY = 0;
+        if (this.lastState) this.render(this.lastState);
+      });
+      btns.appendChild(resetPosBtn);
+    }
+
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'dock-mini-btn';
+    collapseBtn.textContent = this.dockCollapsed ? '▴ Öffnen' : '▾ Einklappen';
+    collapseBtn.title = this.dockCollapsed ? 'Werkzeuge anzeigen' : 'Werkzeuge aus dem Weg klappen';
+    collapseBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    collapseBtn.addEventListener('click', () => {
+      this.dockCollapsed = !this.dockCollapsed;
+      if (this.lastState) this.render(this.lastState);
+    });
+    btns.appendChild(collapseBtn);
+
+    header.appendChild(btns);
+
+    // Drag-Handling für Maus & Touch
+    let dragPointerId: number | null = null;
+    let startClientX = 0;
+    let startClientY = 0;
+    let startOffsetX = 0;
+    let startOffsetY = 0;
+
+    header.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      e.preventDefault();
+      dragPointerId = e.pointerId;
+      startClientX = e.clientX;
+      startClientY = e.clientY;
+      startOffsetX = this.dockOffsetX;
+      startOffsetY = this.dockOffsetY;
+      header.classList.add('dragging');
+      try {
+        header.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignorieren bei synthetischen Events
+      }
+    });
+
+    header.addEventListener('pointermove', (e) => {
+      if (dragPointerId !== e.pointerId) return;
+      e.preventDefault();
+      const dx = e.clientX - startClientX;
+      const dy = e.clientY - startClientY;
+
+      const maxX = Math.max(80, window.innerWidth * 0.45);
+      const maxUp = Math.max(120, window.innerHeight - 160);
+      this.dockOffsetX = Math.max(-maxX, Math.min(maxX, startOffsetX + dx));
+      this.dockOffsetY = Math.max(-maxUp, Math.min(20, startOffsetY + dy));
+      this.applyDockTransform(dock);
+    });
+
+    const endDrag = (e: PointerEvent) => {
+      if (dragPointerId !== e.pointerId) return;
+      dragPointerId = null;
+      header.classList.remove('dragging');
+      if (this.lastState) this.render(this.lastState);
+    };
+
+    header.addEventListener('pointerup', endDrag);
+    header.addEventListener('pointercancel', endDrag);
+
+    return header;
+  }
+
+  private applyDockTransform(dock: HTMLElement): void {
+    dock.style.transform = `translate3d(${Math.round(this.dockOffsetX)}px, ${Math.round(this.dockOffsetY)}px, 0)`;
+  }
+
+  private populateTreeDock(dock: HTMLElement, state: AppStateSnapshot): void {
+    const speciesRow = document.createElement('div');
+    speciesRow.className = 'dock-scroll-row';
+    for (const sp of SPECIES_LIST) {
+      speciesRow.appendChild(
+        this.createBtn(
+          `${sp.icon} ${sp.name}`,
+          state.species === sp.id ? 'active' : '',
+          () => this.actions.onSelectSpecies(sp.id),
+          sp.shortDesc
+        )
+      );
+    }
+    dock.appendChild(speciesRow);
+
+    const controlsRow = document.createElement('div');
+    controlsRow.className = 'dock-controls-row';
+
+    const brushes = document.createElement('div');
+    brushes.className = 'dock-group';
+    brushes.appendChild(
+      this.createBtn(
+        '🌿 Kronen-Umriss',
+        state.treeBrush === 'canopy' ? 'active' : '',
+        () => this.actions.onSelectTreeBrush('canopy')
+      )
+    );
+    brushes.appendChild(
+      this.createBtn(
+        '🪵 Stamm & Äste',
+        state.treeBrush === 'trunk' ? 'active' : '',
+        () => this.actions.onSelectTreeBrush('trunk')
+      )
+    );
+    controlsRow.appendChild(brushes);
+
+    const actions = document.createElement('div');
+    actions.className = 'dock-group';
+    actions.appendChild(
+      this.createBtn(
+        '↩ Strich',
+        '',
+        () => this.actions.onUndoSketchStroke(),
+        'Letzten Zeichenstrich rückgängig machen'
+      )
+    );
+    actions.appendChild(this.createBtn('🧹 Leeren', '', () => this.actions.onClearSketch()));
+    actions.appendChild(this.createBtn('💡 Beispiel', '', () => this.actions.onLoadPresetSketch()));
+    actions.appendChild(
+      this.createBtn('🎲 Variieren', '', () => this.actions.onGenerateTree(true), 'Neue Ast-Variation erzeugen')
+    );
+    actions.appendChild(
+      this.createBtn('✨ Baum erzeugen', 'primary', () => this.actions.onGenerateTree(false))
+    );
+    controlsRow.appendChild(actions);
+
+    dock.appendChild(controlsRow);
+  }
+
+  private populateObjectsDock(dock: HTMLElement, state: AppStateSnapshot): void {
+    // Zeile 1: Kategorie-Gruppierung (Alle, Tiere, Pilze, Pflanzen, Magie)
+    const catRow = document.createElement('div');
+    catRow.className = 'category-tabs';
+    for (const cat of CATEGORY_OPTIONS) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = `category-pill${state.objectCategory === cat.id ? ' active' : ''}`;
+      pill.textContent = cat.label;
+      pill.addEventListener('click', () => this.actions.onSelectObjectCategory(cat.id));
+      catRow.appendChild(pill);
+    }
+    dock.appendChild(catRow);
+
+    // Zeile 2: Gefilterte Baukasten-Elemente + Entfernen-Werkzeug
+    const toolsRow = document.createElement('div');
+    toolsRow.className = 'dock-scroll-row';
+    const plugins =
+      state.objectCategory === 'all'
+        ? this.registry.getAll()
+        : this.registry.getByCategory(state.objectCategory);
+
+    for (const plugin of plugins) {
+      toolsRow.appendChild(
+        this.createBtn(
+          `${plugin.icon} ${plugin.label}`,
+          state.activeObjectTool === plugin.id ? 'active' : '',
+          () => this.actions.onSelectObjectTool(plugin.id),
+          plugin.hint
+        )
+      );
+    }
+    toolsRow.appendChild(
+      this.createBtn(
+        '🧽 Entfernen',
+        state.activeObjectTool === 'erase' ? 'danger active' : 'danger',
+        () => this.actions.onSelectObjectTool('erase'),
+        'Über platzierte Objekte streichen, um sie zu entfernen'
+      )
+    );
+    dock.appendChild(toolsRow);
+
+    // Zeile 3: Baum-Drehung, Tiefen-Option, Undo & kategoriebezogenes Leeren
+    const controlsRow = document.createElement('div');
+    controlsRow.className = 'dock-controls-row';
+
+    const rotateGroup = document.createElement('div');
+    rotateGroup.className = 'dock-group';
+    rotateGroup.appendChild(
+      this.createBtn('↺ -90°', '', () => this.actions.onSetEditAngle(state.editAngleDeg - 90))
+    );
+    const angleSlider = document.createElement('input');
+    angleSlider.type = 'range';
+    angleSlider.className = 'angle-slider';
+    angleSlider.min = '0';
+    angleSlider.max = '355';
+    angleSlider.step = '5';
+    angleSlider.value = String(Math.round(state.editAngleDeg));
+    angleSlider.setAttribute('aria-label', '2D-Ansicht drehen');
+    angleSlider.addEventListener('input', () => {
+      this.actions.onSetEditAngle(Number(angleSlider.value));
+    });
+    rotateGroup.appendChild(angleSlider);
+
+    const angleLabel = document.createElement('span');
+    angleLabel.className = 'angle-badge';
+    angleLabel.textContent = `${Math.round(state.editAngleDeg)}°`;
+    rotateGroup.appendChild(angleLabel);
+
+    rotateGroup.appendChild(
+      this.createBtn('+90° ↻', '', () => this.actions.onSetEditAngle(state.editAngleDeg + 90))
+    );
+    controlsRow.appendChild(rotateGroup);
+
+    const utilGroup = document.createElement('div');
+    utilGroup.className = 'dock-group';
+
+    const undoBtn = this.createBtn('↩ Undo', '', () => this.actions.onUndoObject());
+    undoBtn.disabled = !state.canUndo;
+    utilGroup.appendChild(undoBtn);
+
+    const activeCatMeta =
+      CATEGORY_OPTIONS.find((c) => c.id === state.objectCategory) ?? CATEGORY_OPTIONS[0];
+    const clearBtn = this.createBtn(`🗑️ ${activeCatMeta.clearLabel}`, 'danger', () =>
+      this.actions.onClearObjectsInActiveCategory()
+    );
+    clearBtn.disabled =
+      state.objectCategory === 'all' ? state.objectCount === 0 : state.activeCategoryCount === 0;
+    utilGroup.appendChild(clearBtn);
+
+    controlsRow.appendChild(utilGroup);
+    dock.appendChild(controlsRow);
+  }
+
+  private populateSkyDock(dock: HTMLElement, state: AppStateSnapshot): void {
+    const row1 = document.createElement('div');
+    row1.className = 'dock-scroll-row';
+
+    row1.appendChild(
+      this.createBtn(
+        state.sky.body === 'moon' ? '🌙 Mond setzen' : '☀️ Sonne setzen',
+        state.skyTool === 'celestial' ? 'active' : '',
+        () => this.actions.onSelectSkyTool('celestial')
+      )
+    );
+    row1.appendChild(
+      this.createBtn(
+        '☁️ Wolken malen',
+        state.skyTool === 'clouds' ? 'active' : '',
+        () => this.actions.onSelectSkyTool('clouds')
+      )
+    );
+    row1.appendChild(
+      this.createBtn(
+        '🌫️ Nebelschwaden',
+        state.skyTool === 'mist' ? 'active' : '',
+        () => this.actions.onSelectSkyTool('mist'),
+        'Transparente, im Wind ziehende Nebelschwaden malen'
+      )
+    );
+    row1.appendChild(
+      this.createBtn('🌙 Mond', state.sky.body === 'moon' ? 'active' : '', () =>
+        this.actions.onSelectSkyBody('moon')
+      )
+    );
+    row1.appendChild(
+      this.createBtn('☀️ Sonne', state.sky.body === 'sun' ? 'active' : '', () =>
+        this.actions.onSelectSkyBody('sun')
+      )
+    );
+    dock.appendChild(row1);
+
+    const row2 = document.createElement('div');
+    row2.className = 'dock-controls-row';
+
+    const moods = document.createElement('div');
+    moods.className = 'dock-group';
+    for (const m of MOOD_OPTIONS) {
+      moods.appendChild(
+        this.createBtn(
+          `${m.icon} ${m.label}`,
+          state.sky.mood === m.id ? 'active' : '',
+          () => this.actions.onSelectSkyMood(m.id)
+        )
+      );
+    }
+    row2.appendChild(moods);
+
+    const rot = document.createElement('div');
+    rot.className = 'dock-group';
+    rot.appendChild(
+      this.createBtn('🧹 Wolken', 'danger', () => this.actions.onClearClouds(), 'Alle Wolken löschen')
+    );
+    rot.appendChild(
+      this.createBtn('🧹 Nebel', 'danger', () => this.actions.onClearMist(), 'Alle Nebelschwaden löschen')
+    );
+    rot.appendChild(
+      this.createBtn('↺ -90°', '', () => this.actions.onSetEditAngle(state.editAngleDeg - 90))
+    );
+    rot.appendChild(
+      this.createBtn('+90° ↻', '', () => this.actions.onSetEditAngle(state.editAngleDeg + 90))
+    );
+    row2.appendChild(rot);
+
+    dock.appendChild(row2);
+  }
+
+  private getActiveHint(state: AppStateSnapshot): string {
+    if (state.editTab === 'tree') {
+      return state.treeBrush === 'canopy'
+        ? 'Male den groben Umriss deiner Baumkrone und tippe auf „Baum erzeugen“.'
+        : 'Zeichne den Stamm und beliebig viele Hauptäste — an ihnen entstehen stabile Sitzplätze für Tiere.';
+    }
+    if (state.editTab === 'objects') {
+      if (state.activeObjectTool === 'erase') {
+        return 'Streiche über ein platziertes Objekt auf dem Baum, um es zu entfernen.';
+      }
+      const plugin = this.registry.get(state.activeObjectTool);
+      return plugin ? `${plugin.icon} ${plugin.hint}` : 'Wähle ein Element aus dem Baukasten.';
+    }
+    if (state.skyTool === 'mist') {
+      return 'Male lockere Striche in der Luft oder am Horizont für sanfte, transparente Nebelschwaden.';
+    }
+    return state.skyTool === 'celestial'
+      ? 'Tippe oder ziehe an eine Stelle am Himmel, um Sonne/Mond und das 3D-Licht direkt zu verschieben.'
+      : 'Male lockere Striche in den Himmel, um schwebende 3D-Wolkenfelder zu erzeugen.';
+  }
+
+  private createBtn(
+    text: string,
+    extraClass: string,
+    onClick: () => void,
+    title?: string
+  ): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `btn ${extraClass}`.trim();
+    btn.textContent = text;
+    if (title) btn.title = title;
+    btn.addEventListener('click', onClick);
+    return btn;
+  }
+}

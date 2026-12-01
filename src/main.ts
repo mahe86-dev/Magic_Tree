@@ -1,0 +1,625 @@
+import './ui/styles.css';
+import * as THREE from 'three';
+import {
+  AppState,
+  type BaukastenFilterCategory,
+  type SerializedScene,
+  type SkyMood
+} from './core/AppState';
+import { SceneManager } from './core/SceneManager';
+import { WindSystem } from './core/WindSystem';
+import { EditOverlay } from './editor/EditOverlay';
+import {
+  mapScreenToSkySpherical,
+  mapStrokeToBranchAnchors,
+  mapStrokeToSurfaceHits,
+  mapStrokeToVolumeZone,
+  mapTapToPerchPoint,
+  type ScreenPoint
+} from './editor/ProjectionMapper';
+import {
+  CELESTIAL_SPHERE_RADIUS,
+  CLOUD_SPHERE_RADIUS,
+  CloudSystem,
+  createDefaultClouds
+} from './environment/CloudSystem';
+import { GroundClearing } from './environment/GroundClearing';
+import { MIST_SPHERE_RADIUS, MistSystem } from './environment/MistSystem';
+import { SkySystem } from './environment/SkySystem';
+import { SceneObjectManager } from './objects/ObjectRegistry';
+import { createDefaultObjectRegistry } from './objects/plugins';
+import type { PlacementPayload } from './objects/types';
+import { createPresetSketch } from './tree/species';
+import { generateTreeFromSketch } from './tree/TreeGenerator';
+import type { GeneratedTree, TreeSketchData, TreeSpeciesId } from './tree/types';
+import { HudController } from './ui/HudController';
+
+const GROUND_ONLY_PLUGIN_IDS = new Set(['bluebell', 'sunflower', 'tulip', 'daisy']);
+const CATEGORY_TOAST_LABELS: Record<BaukastenFilterCategory, string> = {
+  all: 'Alle Baukasten-Objekte',
+  animals: 'Alle Tiere',
+  mushrooms: 'Alle Pilze',
+  plants: 'Alle Pflanzen',
+  magic: 'Alle Magie-Effekte'
+};
+
+function bootstrap(): void {
+  const webglCanvas = document.getElementById('webgl-canvas') as HTMLCanvasElement | null;
+  const overlayCanvas = document.getElementById('edit-overlay') as HTMLCanvasElement | null;
+  const hudRoot = document.getElementById('hud-root') as HTMLElement | null;
+
+  if (!webglCanvas || !overlayCanvas || !hudRoot) {
+    throw new Error('Erforderliche DOM-Elemente fehlen.');
+  }
+
+  const state = new AppState();
+  const wind = new WindSystem();
+  const sceneManager = new SceneManager(webglCanvas);
+  const skySystem = new SkySystem(sceneManager.scene);
+  const cloudSystem = new CloudSystem(sceneManager.scene);
+  const mistSystem = new MistSystem(sceneManager.scene);
+  const groundClearing = new GroundClearing(sceneManager.scene, wind);
+
+  let currentTree: GeneratedTree | null = null;
+  let currentSketch: TreeSketchData = createPresetSketch(state.species);
+  const sketchHistory: Array<'canopy' | 'trunk'> = [];
+
+  const registry = createDefaultObjectRegistry();
+  const objectManager = new SceneObjectManager(sceneManager.scene, registry, {
+    getSkeleton: () => currentTree?.skeleton ?? null,
+    wind,
+    isNight: () => skySystem.isNightLike()
+  });
+
+  const persistScene = (): void => {
+    const payload: SerializedScene = {
+      version: 1,
+      species: state.species,
+      treeSeed: state.treeSeed,
+      sketch: currentSketch,
+      sky: state.sky,
+      windStrength: state.windStrength,
+      objects: objectManager.serialize()
+    };
+    state.saveToStorage(payload);
+  };
+
+  const computeCategoryCount = (): number => {
+    if (state.objectCategory === 'all') return objectManager.getCount();
+    return objectManager.getCountByCategory(state.objectCategory);
+  };
+
+  const syncObjectMeta = (): void => {
+    state.objectCount = objectManager.getCount();
+    state.activeCategoryCount = computeCategoryCount();
+    state.canUndo = state.objectCount > 0;
+    state.emit();
+    persistScene();
+  };
+
+  const applySkyAndClouds = (rebuildClouds = false, rebuildMist = false): void => {
+    const bloomStrength = skySystem.applyState(state.sky);
+    sceneManager.postProcessing.setBloomStrength(bloomStrength);
+    const palette = skySystem.getCloudPalette();
+    if (rebuildClouds) {
+      cloudSystem.syncClouds(state.sky.clouds, palette);
+    } else {
+      cloudSystem.updatePalette(palette);
+    }
+    if (rebuildMist) {
+      mistSystem.syncMist(state.sky.mist, palette);
+    } else {
+      mistSystem.updatePalette(palette);
+    }
+  };
+
+  const rebuildTree = (species: TreeSpeciesId, sketch: TreeSketchData, seed: number): void => {
+    if (currentTree) {
+      sceneManager.scene.remove(currentTree.group);
+      currentTree.dispose();
+    }
+    currentTree = generateTreeFromSketch(species, sketch, seed, wind);
+    sceneManager.scene.add(currentTree.group);
+
+    currentTree.setFoliageXRay(state.mode === 'edit' && state.editTab === 'objects');
+    editOverlay.setSkeleton(currentTree.skeleton);
+    objectManager.notifyTreeChanged(currentTree.skeleton);
+  };
+
+  const syncEditCameraAndVisuals = (): void => {
+    if (state.mode === 'edit') {
+      const angle = state.editTab === 'tree' ? 0 : state.editAngleDeg;
+      sceneManager.enterEditMode(angle, state.editTab === 'sky');
+      currentTree?.setFoliageXRay(state.editTab === 'objects');
+    } else {
+      sceneManager.exitEditMode();
+      currentTree?.setFoliageXRay(false);
+    }
+  };
+
+  // 2D-Edit-Overlay anbinden
+  const editOverlay = new EditOverlay(overlayCanvas, () => sceneManager.camera, {
+    onTreeStrokeComplete(brush, stroke) {
+      if (brush === 'canopy') {
+        currentSketch = {
+          ...currentSketch,
+          canopyStrokes: [...currentSketch.canopyStrokes, stroke]
+        };
+      } else {
+        currentSketch = {
+          ...currentSketch,
+          trunkStrokes: [...currentSketch.trunkStrokes, stroke]
+        };
+      }
+      sketchHistory.push(brush);
+      editOverlay.setSketch(currentSketch);
+    },
+
+    onObjectStrokeComplete(toolId, stroke: ScreenPoint[]) {
+      if (!currentTree) return;
+      const { width, height } = editOverlay.getSize();
+      const camera = sceneManager.camera;
+
+      if (toolId === 'erase') {
+        const removed = objectManager.eraseNearScreenStroke(stroke, camera, width, height);
+        if (removed > 0) {
+          hud.showToast(`${removed} Element${removed > 1 ? 'e' : ''} entfernt`);
+          syncObjectMeta();
+        }
+        return;
+      }
+
+      const plugin = registry.get(toolId);
+      if (!plugin) return;
+
+      const payload: PlacementPayload = {};
+      if (plugin.placementMode === 'branch-stroke') {
+        payload.branchAnchors = mapStrokeToBranchAnchors(
+          stroke,
+          currentTree.skeleton,
+          camera,
+          width,
+          height
+        );
+      } else if (plugin.placementMode === 'surface-paint') {
+        const targets =
+          plugin.id === 'tree-mushroom'
+            ? [currentTree.barkMesh]
+            : GROUND_ONLY_PLUGIN_IDS.has(plugin.id)
+              ? [groundClearing.groundMesh]
+              : plugin.id === 'moss'
+                ? [currentTree.barkMesh, groundClearing.groundMesh, ...groundClearing.stoneMeshes]
+                : [currentTree.barkMesh, groundClearing.groundMesh];
+        payload.surfaceHits = mapStrokeToSurfaceHits(
+          stroke,
+          targets,
+          camera,
+          width,
+          height
+        );
+      } else if (plugin.placementMode === 'branch-perch' || plugin.placementMode === 'tree-roam') {
+        const tap = stroke[Math.floor(stroke.length / 2)];
+        payload.perchPoint = mapTapToPerchPoint(
+          tap,
+          currentTree.skeleton,
+          camera,
+          width,
+          height,
+          true
+        );
+      } else if (plugin.placementMode === 'volume-zone') {
+        payload.volumeZone = mapStrokeToVolumeZone(
+          stroke,
+          camera,
+          width,
+          height,
+          sceneManager.getEditAngleRad()
+        );
+      }
+
+      const created = objectManager.spawnFromPlacement(plugin.id, payload);
+      if (created) {
+        hud.showToast(`${plugin.icon} ${plugin.label} hinzugefügt`);
+        syncObjectMeta();
+      } else {
+        hud.showToast('Bitte direkt auf den passenden Bereich am Baum oder Boden malen');
+      }
+    },
+
+    onSkyCelestialDrag(pt: ScreenPoint, isFinal: boolean) {
+      const { width, height } = editOverlay.getSize();
+      const coord = mapScreenToSkySpherical(
+        pt,
+        sceneManager.camera,
+        width,
+        height,
+        CELESTIAL_SPHERE_RADIUS,
+        0.08
+      );
+      state.sky.azimuth = coord.azimuth;
+      state.sky.elevation = coord.elevation;
+      applySkyAndClouds(false, false);
+      if (isFinal) {
+        persistScene();
+      }
+    },
+
+    onSkyCloudStrokeComplete(stroke: ScreenPoint[]) {
+      if (stroke.length < 2) return;
+      const { width, height } = editOverlay.getSize();
+      const points = stroke.map((p) =>
+        mapScreenToSkySpherical(p, sceneManager.camera, width, height, CLOUD_SPHERE_RADIUS, 0.08)
+      );
+      state.sky.clouds.push({
+        id: `cloud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        points,
+        seed: Math.floor(Math.random() * 999999)
+      });
+      applySkyAndClouds(true, false);
+      persistScene();
+      hud.showToast('☁️ Wolkenfeld hinzugefügt');
+    },
+
+    onSkyMistStrokeComplete(stroke: ScreenPoint[]) {
+      if (stroke.length < 2) return;
+      const { width, height } = editOverlay.getSize();
+      const points = stroke.map((p) =>
+        mapScreenToSkySpherical(p, sceneManager.camera, width, height, MIST_SPHERE_RADIUS, -0.02)
+      );
+      state.sky.mist.push({
+        id: `mist-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        points,
+        seed: Math.floor(Math.random() * 999999)
+      });
+      applySkyAndClouds(false, true);
+      persistScene();
+      hud.showToast('🌫️ Nebelschwaden hinzugefügt');
+    }
+  });
+
+  // HUD-Controller anbinden
+  const hud = new HudController(hudRoot, registry, {
+    onToggleMode(mode) {
+      state.setMode(mode);
+      syncEditCameraAndVisuals();
+    },
+
+    onSelectEditTab(tab) {
+      state.setEditTab(tab);
+      if (tab === 'tree') {
+        state.setEditAngleDeg(0);
+      }
+      syncEditCameraAndVisuals();
+    },
+
+    async onSelectSpecies(species) {
+      if (species === state.species) return;
+      const confirmed = await hud.showConfirmDialog(
+        'Mit der Auswahl einer neuen Kategorie wird der aktuelle Baum gelöscht. Fortfahren?'
+      );
+      if (!confirmed) return;
+
+      state.setSpecies(species);
+      currentSketch = createPresetSketch(species);
+      sketchHistory.length = 0;
+      editOverlay.setSketch(currentSketch);
+      rebuildTree(species, currentSketch, state.treeSeed);
+      persistScene();
+      hud.showToast('Baumart gewechselt');
+    },
+
+    onSelectTreeBrush(brush) {
+      state.setTreeBrush(brush);
+    },
+
+    onUndoSketchStroke() {
+      const last = sketchHistory.pop();
+      if (last === 'trunk' && currentSketch.trunkStrokes.length > 0) {
+        currentSketch = {
+          ...currentSketch,
+          trunkStrokes: currentSketch.trunkStrokes.slice(0, -1)
+        };
+      } else if (last === 'canopy' && currentSketch.canopyStrokes.length > 0) {
+        currentSketch = {
+          ...currentSketch,
+          canopyStrokes: currentSketch.canopyStrokes.slice(0, -1)
+        };
+      } else if (state.treeBrush === 'trunk' && currentSketch.trunkStrokes.length > 0) {
+        currentSketch = {
+          ...currentSketch,
+          trunkStrokes: currentSketch.trunkStrokes.slice(0, -1)
+        };
+      } else if (currentSketch.canopyStrokes.length > 0) {
+        currentSketch = {
+          ...currentSketch,
+          canopyStrokes: currentSketch.canopyStrokes.slice(0, -1)
+        };
+      } else if (currentSketch.trunkStrokes.length > 0) {
+        currentSketch = {
+          ...currentSketch,
+          trunkStrokes: currentSketch.trunkStrokes.slice(0, -1)
+        };
+      } else {
+        return;
+      }
+      editOverlay.setSketch(currentSketch);
+    },
+
+    onClearSketch() {
+      currentSketch = { canopyStrokes: [], trunkStrokes: [] };
+      sketchHistory.length = 0;
+      editOverlay.setSketch(currentSketch);
+      hud.showToast('Skizze geleert — zeichne eine neue Baumform!');
+    },
+
+    onLoadPresetSketch() {
+      currentSketch = createPresetSketch(state.species);
+      sketchHistory.length = 0;
+      editOverlay.setSketch(currentSketch);
+      rebuildTree(state.species, currentSketch, state.treeSeed);
+      persistScene();
+      hud.showToast('Beispiel-Skizze geladen');
+    },
+
+    onGenerateTree(newSeed) {
+      if (currentSketch.canopyStrokes.length === 0) {
+        hud.showToast('Bitte zuerst eine Baumkrone zeichnen (oder Beispiel wählen)');
+        return;
+      }
+      if (newSeed) {
+        state.treeSeed = Math.floor(Math.random() * 999_999);
+      }
+      rebuildTree(state.species, currentSketch, state.treeSeed);
+      persistScene();
+      hud.showToast('✨ 3D-Baum aus deiner 2D-Skizze erzeugt!');
+    },
+
+    onSelectObjectCategory(category) {
+      state.objectCategory = category;
+      if (category !== 'all' && state.activeObjectTool !== 'erase') {
+        const activePlugin = registry.get(state.activeObjectTool);
+        if (!activePlugin || activePlugin.category !== category) {
+          const firstInCat = registry.getByCategory(category)[0];
+          if (firstInCat) state.activeObjectTool = firstInCat.id;
+        }
+      }
+      state.activeCategoryCount = computeCategoryCount();
+      state.emit();
+    },
+
+    onSelectObjectTool(toolId) {
+      state.setActiveObjectTool(toolId);
+    },
+
+    onSetEditAngle(angleDeg) {
+      state.setEditAngleDeg(angleDeg);
+      syncEditCameraAndVisuals();
+    },
+
+    onUndoObject() {
+      if (objectManager.removeLast()) {
+        hud.showToast('Letztes Objekt rückgängig gemacht');
+        syncObjectMeta();
+      }
+    },
+
+    onClearObjectsInActiveCategory() {
+      if (state.objectCategory === 'all') {
+        objectManager.clear();
+        hud.showToast(`${CATEGORY_TOAST_LABELS.all} entfernt`);
+      } else {
+        const removed = objectManager.removeByCategory(state.objectCategory);
+        if (removed > 0) {
+          hud.showToast(`${CATEGORY_TOAST_LABELS[state.objectCategory]} (${removed}) entfernt`);
+        }
+      }
+      syncObjectMeta();
+    },
+
+    onSelectSkyTool(tool) {
+      state.setSkyTool(tool);
+    },
+
+    onSelectSkyBody(body) {
+      state.sky.body = body;
+      if (body === 'sun' && state.sky.mood === 'moonlit') {
+        state.sky.mood = 'twilight';
+      } else if (body === 'moon' && state.sky.mood === 'day') {
+        state.sky.mood = 'moonlit';
+      }
+      state.emit();
+      applySkyAndClouds(false, false);
+      persistScene();
+    },
+
+    onSelectSkyMood(mood: SkyMood) {
+      state.sky.mood = mood;
+      state.sky.body =
+        mood === 'moonlit' ? 'moon' : mood === 'day' || mood === 'dawn' ? 'sun' : state.sky.body;
+      state.emit();
+      applySkyAndClouds(false, false);
+      persistScene();
+    },
+
+    onClearClouds() {
+      state.sky.clouds = [];
+      applySkyAndClouds(true, false);
+      persistScene();
+      hud.showToast('Wolken gelöscht');
+    },
+
+    onClearMist() {
+      state.sky.mist = [];
+      applySkyAndClouds(false, true);
+      persistScene();
+      hud.showToast('Nebelschwaden gelöscht');
+    },
+
+    onSetWindStrength(value) {
+      state.setWindStrength(value);
+      wind.setStrength(value);
+      persistScene();
+    },
+
+    onQuickToggleDayNight() {
+      if (state.sky.body === 'moon') {
+        state.sky.body = 'sun';
+        state.sky.mood = 'twilight';
+      } else {
+        state.sky.body = 'moon';
+        state.sky.mood = 'moonlit';
+      }
+      state.emit();
+      applySkyAndClouds(false, false);
+      persistScene();
+    },
+
+    onTakeScreenshot() {
+      const dataUrl = sceneManager.captureScreenshotDataUrl();
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `magic-tree-${state.species}.png`;
+      a.click();
+      hud.showToast('📸 PNG-Screenshot gespeichert');
+    },
+
+    onExportJson() {
+      const data: SerializedScene = {
+        version: 1,
+        species: state.species,
+        treeSeed: state.treeSeed,
+        sketch: currentSketch,
+        sky: state.sky,
+        windStrength: state.windStrength,
+        objects: objectManager.serialize()
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `magic-tree-${state.species}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      hud.showToast('💾 Szene als JSON exportiert');
+    },
+
+    onImportJson(jsonText: string) {
+      try {
+        const parsed = JSON.parse(jsonText) as SerializedScene;
+        if (!parsed || parsed.version !== 1) throw new Error('Ungültiges Format');
+        loadSerializedScene(parsed);
+        persistScene();
+        hud.showToast('📂 Szene erfolgreich geladen!');
+      } catch {
+        hud.showToast('Datei konnte nicht geladen werden');
+      }
+    }
+  });
+
+  const loadSerializedScene = (saved: SerializedScene): void => {
+    state.species = saved.species ?? 'oak';
+    state.treeSeed = saved.treeSeed ?? 1337;
+    state.windStrength = saved.windStrength ?? 0.55;
+    wind.setStrength(state.windStrength);
+    state.sky = {
+      ...state.sky,
+      ...(saved.sky ?? {}),
+      clouds: saved.sky?.clouds ?? [],
+      mist: saved.sky?.mist ?? []
+    };
+    currentSketch = saved.sketch ?? createPresetSketch(state.species);
+
+    editOverlay.setSketch(currentSketch);
+    applySkyAndClouds(true, true);
+    rebuildTree(state.species, currentSketch, state.treeSeed);
+    objectManager.loadSerialized(saved.objects ?? []);
+    state.objectCount = objectManager.getCount();
+    state.activeCategoryCount = computeCategoryCount();
+    state.canUndo = state.objectCount > 0;
+    state.emit();
+  };
+
+  const saved = state.loadFromStorage();
+  if (saved) {
+    loadSerializedScene(saved);
+  } else {
+    state.sky.clouds = createDefaultClouds();
+    state.sky.mist = [];
+    applySkyAndClouds(true, true);
+    currentSketch = createPresetSketch('oak');
+    editOverlay.setSketch(currentSketch);
+    rebuildTree('oak', currentSketch, state.treeSeed);
+    spawnEnchantedStarterObjects(currentTree, objectManager, groundClearing);
+    syncObjectMeta();
+  }
+
+  state.subscribe((snap) => {
+    hud.render(snap);
+    editOverlay.setState(snap);
+  });
+
+  window.addEventListener('resize', () => {
+    sceneManager.resize();
+    editOverlay.resize();
+  });
+
+  const clock = new THREE.Clock();
+  const animate = (): void => {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    wind.update(dt);
+    skySystem.update(wind.elapsed);
+    cloudSystem.update(dt, wind);
+    mistSystem.update(dt, wind.elapsed, wind);
+    objectManager.update(dt, wind.elapsed);
+    sceneManager.update(dt);
+    sceneManager.render();
+    editOverlay.render();
+  };
+  animate();
+}
+
+function spawnEnchantedStarterObjects(
+  tree: GeneratedTree | null,
+  objectManager: SceneObjectManager,
+  ground: GroundClearing
+): void {
+  if (!tree) return;
+  const skel = tree.skeleton;
+
+  if (skel.perchPoints.length > 0) {
+    const sortedFront = [...skel.perchPoints].sort((a, b) => b.position.z - a.position.z);
+    const owlPerch = sortedFront[0];
+    objectManager.spawnFromPlacement('owl', { perchPoint: owlPerch }, 501);
+
+    for (let i = 1; i <= 2; i++) {
+      const spPerch = sortedFront[Math.min(i * 3, sortedFront.length - 1)];
+      objectManager.spawnFromPlacement('sparrow', { perchPoint: spPerch }, 600 + i * 17);
+    }
+  }
+
+  const mushSpots = [
+    { x: -0.9, z: 0.7 },
+    { x: 0.85, z: 0.65 },
+    { x: 0.15, z: 1.05 }
+  ].map((p) => ({
+    position: new THREE.Vector3(p.x, ground.getHeightAt(p.x, p.z) + 0.03, p.z),
+    normal: new THREE.Vector3(0, 1, 0)
+  }));
+  objectManager.spawnFromPlacement('mushroom', { surfaceHits: mushSpots }, 707);
+
+  objectManager.spawnFromPlacement(
+    'firefly',
+    {
+      volumeZone: {
+        center: new THREE.Vector3(0, 4.4, 0.2),
+        radiusX: 3.4,
+        radiusY: 2.3,
+        radiusZ: 2.8
+      }
+    },
+    808
+  );
+}
+
+bootstrap();

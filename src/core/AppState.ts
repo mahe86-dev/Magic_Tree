@@ -1,0 +1,197 @@
+import type { TreeSpeciesId, TreeSketchData } from '../tree/types';
+
+export type AppMode = 'view' | 'edit';
+export type EditTab = 'tree' | 'objects' | 'sky';
+export type TreeBrushMode = 'canopy' | 'trunk';
+export type SkyBodyType = 'moon' | 'sun';
+export type SkyMood = 'moonlit' | 'twilight' | 'dawn' | 'day';
+export type SkyTool = 'celestial' | 'clouds' | 'mist';
+export type BaukastenFilterCategory = 'all' | 'animals' | 'mushrooms' | 'plants' | 'magic';
+
+export interface CloudStrokeData {
+  id: string;
+  points: Array<{ azimuth: number; elevation: number }>;
+  seed: number;
+}
+
+export interface MistStrokeData {
+  id: string;
+  points: Array<{ azimuth: number; elevation: number }>;
+  seed: number;
+}
+
+export interface SkyStateData {
+  body: SkyBodyType;
+  mood: SkyMood;
+  azimuth: number; // Radians around Y axis
+  elevation: number; // Radians above horizon (0.08..1.5)
+  clouds: CloudStrokeData[];
+  mist: MistStrokeData[];
+}
+
+export interface SerializedPlacedObject {
+  id: string;
+  pluginId: string;
+  seed: number;
+  data: Record<string, unknown>;
+}
+
+export interface SerializedScene {
+  version: number;
+  species: TreeSpeciesId;
+  treeSeed: number;
+  sketch: TreeSketchData;
+  sky: SkyStateData;
+  windStrength: number;
+  objects: SerializedPlacedObject[];
+}
+
+export interface AppStateSnapshot {
+  mode: AppMode;
+  editTab: EditTab;
+  species: TreeSpeciesId;
+  treeBrush: TreeBrushMode;
+  treeSeed: number;
+  objectCategory: BaukastenFilterCategory;
+  activeObjectTool: string; // pluginId or 'erase'
+  editAngleDeg: number; // 0..360
+  skyTool: SkyTool;
+  sky: SkyStateData;
+  windStrength: number;
+  objectCount: number;
+  activeCategoryCount: number;
+  canUndo: boolean;
+}
+
+type StateListener = (state: AppStateSnapshot) => void;
+
+const STORAGE_KEY = 'magic-tree-scene-v1';
+
+export class AppState {
+  private listeners = new Set<StateListener>();
+
+  public mode: AppMode = 'view';
+  public editTab: EditTab = 'tree';
+  public species: TreeSpeciesId = 'oak';
+  public treeBrush: TreeBrushMode = 'canopy';
+  public treeSeed = 1337;
+  public objectCategory: BaukastenFilterCategory = 'all';
+  public activeObjectTool = 'liana';
+  public editAngleDeg = 0;
+  public skyTool: SkyTool = 'celestial';
+  public windStrength = 0.55;
+  public objectCount = 0;
+  public activeCategoryCount = 0;
+  public canUndo = false;
+
+  public sky: SkyStateData = {
+    body: 'moon',
+    mood: 'moonlit',
+    azimuth: -0.45,
+    elevation: 0.46,
+    clouds: [],
+    mist: []
+  };
+
+  public getSnapshot(): AppStateSnapshot {
+    return {
+      mode: this.mode,
+      editTab: this.editTab,
+      species: this.species,
+      treeBrush: this.treeBrush,
+      treeSeed: this.treeSeed,
+      objectCategory: this.objectCategory,
+      activeObjectTool: this.activeObjectTool,
+      editAngleDeg: this.editAngleDeg,
+      skyTool: this.skyTool,
+      sky: {
+        ...this.sky,
+        clouds: this.sky.clouds.map((c) => ({ ...c, points: [...c.points] })),
+        mist: this.sky.mist.map((m) => ({ ...m, points: [...m.points] }))
+      },
+      windStrength: this.windStrength,
+      objectCount: this.objectCount,
+      activeCategoryCount: this.activeCategoryCount,
+      canUndo: this.canUndo
+    };
+  }
+
+  public subscribe(listener: StateListener): () => void {
+    this.listeners.add(listener);
+    listener(this.getSnapshot());
+    return () => this.listeners.delete(listener);
+  }
+
+  public emit(): void {
+    const snap = this.getSnapshot();
+    for (const listener of this.listeners) {
+      listener(snap);
+    }
+  }
+
+  public setMode(mode: AppMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.emit();
+  }
+
+  public setEditTab(tab: EditTab): void {
+    this.editTab = tab;
+    this.emit();
+  }
+
+  public setSpecies(species: TreeSpeciesId): void {
+    this.species = species;
+    this.emit();
+  }
+
+  public setTreeBrush(brush: TreeBrushMode): void {
+    this.treeBrush = brush;
+    this.emit();
+  }
+
+  public setObjectCategory(cat: BaukastenFilterCategory): void {
+    this.objectCategory = cat;
+    this.emit();
+  }
+
+  public setActiveObjectTool(tool: string): void {
+    this.activeObjectTool = tool;
+    this.emit();
+  }
+
+  public setEditAngleDeg(angle: number): void {
+    this.editAngleDeg = ((angle % 360) + 360) % 360;
+    this.emit();
+  }
+
+  public setSkyTool(tool: SkyTool): void {
+    this.skyTool = tool;
+    this.emit();
+  }
+
+  public setWindStrength(strength: number): void {
+    this.windStrength = Math.max(0, Math.min(1.5, strength));
+    this.emit();
+  }
+
+  public saveToStorage(scene: SerializedScene): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(scene));
+    } catch {
+      // Ignorieren, falls Storage voll oder im Private-Mode blockiert
+    }
+  }
+
+  public loadFromStorage(): SerializedScene | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as SerializedScene;
+      if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+}

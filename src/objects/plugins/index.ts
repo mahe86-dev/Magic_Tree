@@ -1,0 +1,46 @@
+import { ObjectRegistry } from '../ObjectRegistry';
+import { FireflyPlugin } from './FireflyPlugin';
+import {
+  BluebellPlugin,
+  DaisyPlugin,
+  SunflowerPlugin,
+  TulipPlugin
+} from './FlowerPlugins';
+import { LianaPlugin } from './LianaPlugin';
+import { MossPlugin } from './MossPlugin';
+import {
+  ChanterellePlugin,
+  MushroomPlugin,
+  PorciniPlugin
+} from './MushroomPlugin';
+import { OwlPlugin } from './OwlPlugin';
+import { SparrowPlugin } from './SparrowPlugin';
+import { SquirrelPlugin } from './SquirrelPlugin';
+import { TreeMushroomPlugin } from './TreeMushroomPlugin';
+
+/**
+ * Registriert alle Standard-Baukasten-Module nach Kategorien geordnet.
+ * Um später eigene Objekte hinzuzufügen, einfach ein neues Plugin erstellen und hier ergänzen!
+ */
+export function createDefaultObjectRegistry(): ObjectRegistry {
+  const registry = new ObjectRegistry();
+  // Tiere
+  registry.register(OwlPlugin);
+  registry.register(SparrowPlugin);
+  registry.register(SquirrelPlugin);
+  // Pilze
+  registry.register(MushroomPlugin);
+  registry.register(ChanterellePlugin);
+  registry.register(PorciniPlugin);
+  registry.register(TreeMushroomPlugin);
+  // Pflanzen
+  registry.register(LianaPlugin);
+  registry.register(MossPlugin);
+  registry.register(BluebellPlugin);
+  registry.register(SunflowerPlugin);
+  registry.register(TulipPlugin);
+  registry.register(DaisyPlugin);
+  // Magie
+  registry.register(FireflyPlugin);
+  return registry;
+}

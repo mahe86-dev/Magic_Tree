@@ -1,0 +1,41 @@
+# ✨ Magic Tree — Interaktive 3D-Märchenbaum-Web-App
+
+Eine rein code-basierte 3D-Web-App (Vite + TypeScript + Three.js) ohne externe Texturen oder 3D-Modelle, optimiert für Desktop (Maus) und Smartphone (Touch).
+
+## Features
+- **2D → 3D Baum-Editor:** Groben Kronen-Umriss sowie beliebig viele Stamm- & Hauptast-Linien zeichnen und automatisch ein passendes 3D-Baummodell erzeugen.
+- **4 Baumarten:** Alte Märchen-Eiche, Trauerweide (mit im Wind wehenden Zweigvorhängen), Kiefer/Tanne und Birke (mit prozeduraler Birkenrinde).
+- **Modularer Baukasten (gruppiert & leicht erweiterbar):**
+  - **Tiere:** Eule (Blinzeln & Kopfdrehen), Spatzen (Ast-zu-Ast-Flug), Eichhörnchen (Schwanzwippen, Knabbern & Ast-Hüpfen)
+  - **Pilze:** Fliegenpilz, Pfifferling, Steinpilz, Baumpilz
+  - **Pflanzen:** Lianen, feines Moos (auf Baum, Boden & Steinen), Glockenblume, Sonnenblume, Märchen-Tulpe, Margerite
+  - **Magie:** Leuchtende Glühwürmchen-Schwärme
+- **Himmel & Atmosphäre:** 4 Lichtstimmungen (*Mondnacht*, *Dämmerung*, *Morgenlicht*, *Märchen-Tag*), frei positionierbare Sonne/Mond mit dynamischem 3D-Licht, malbare Wolkenfelder & transparente Nebelschwaden sowie simulierter Wind.
+- **Speichern & Export:** Automatisches Speichern im Browser (`localStorage`), PNG-Screenshot sowie JSON-Export/-Import.
+
+## Lokal starten
+```bash
+npm install
+npm run dev
+```
+
+Tests und Production-Build ausführen:
+```bash
+npm test
+npm run build
+```
+
+## Baukasten erweitern
+Alle Baukasten-Elemente nutzen das Plugin-Interface `SceneObjectPlugin` in `src/objects/types.ts`.
+Für ein neues Objekt einfach eine neue Datei unter `src/objects/plugins/` anlegen und in `src/objects/plugins/index.ts` registrieren – es erscheint automatisch in der passenden Kategorie im UI.
+
+## Deployment auf GitHub Pages
+Der Workflow `.github/workflows/deploy.yml` testet, baut und veröffentlicht die App automatisch bei jedem Push auf den Branch `main`:
+1. Neues GitHub-Repository erstellen und dieses Projekt auf `main` pushen.
+2. Im GitHub-Repository unter **Settings → Pages → Build and deployment** als Source **„GitHub Actions“** auswählen.
+3. Nach wenigen Sekunden ist die Seite live – jede spätere Erweiterung wird nach `git push` automatisch aktualisiert.
+
+## Drittanbieter-Lizenzen
+Dieses Projekt nutzt ausschließlich prozedural generierte Geometrien/Shader sowie folgende Laufzeit-Bibliothek:
+
+- **Three.js** (`three`) — Copyright © 2010–2024 three.js authors, lizenziert unter der [MIT-Lizenz](https://github.com/mrdoob/three.js/blob/dev/LICENSE).

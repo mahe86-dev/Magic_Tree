@@ -1,0 +1,413 @@
+import * as THREE from 'three';
+import type { SkyBodyType, SkyMood, SkyStateData } from '../core/AppState';
+
+interface MoodPalette {
+  zenith: THREE.Color;
+  mid: THREE.Color;
+  horizon: THREE.Color;
+  fog: THREE.Color;
+  fogDensity: number;
+  lightColor: THREE.Color;
+  lightIntensity: number;
+  hemiSky: THREE.Color;
+  hemiGround: THREE.Color;
+  hemiIntensity: number;
+  rimColor: THREE.Color;
+  rimIntensity: number;
+  starIntensity: number;
+  haloColor: THREE.Color;
+  cloudTint: THREE.Color;
+  cloudShadow: THREE.Color;
+  bloomStrength: number;
+}
+
+const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
+  moonlit: {
+    zenith: new THREE.Color(0x060b1c),
+    mid: new THREE.Color(0x132042),
+    horizon: new THREE.Color(0x233b5c),
+    fog: new THREE.Color(0x14223a),
+    fogDensity: 0.015,
+    lightColor: new THREE.Color(0xb8d4ff),
+    lightIntensity: 1.55,
+    hemiSky: new THREE.Color(0x4b6fa8),
+    hemiGround: new THREE.Color(0x13221d),
+    hemiIntensity: 0.72,
+    rimColor: new THREE.Color(0x6ad6c8),
+    rimIntensity: 0.55,
+    starIntensity: 1.0,
+    haloColor: new THREE.Color(0xc8e4ff),
+    cloudTint: new THREE.Color(0x6a86b0),
+    cloudShadow: new THREE.Color(0x1a2844),
+    bloomStrength: 0.48
+  },
+  twilight: {
+    zenith: new THREE.Color(0x171235),
+    mid: new THREE.Color(0x522959),
+    horizon: new THREE.Color(0xe67e5e),
+    fog: new THREE.Color(0x3a2544),
+    fogDensity: 0.0135,
+    lightColor: new THREE.Color(0xffa970),
+    lightIntensity: 2.1,
+    hemiSky: new THREE.Color(0x9b6496),
+    hemiGround: new THREE.Color(0x211e2b),
+    hemiIntensity: 0.78,
+    rimColor: new THREE.Color(0xffc978),
+    rimIntensity: 0.65,
+    starIntensity: 0.45,
+    haloColor: new THREE.Color(0xffb86b),
+    cloudTint: new THREE.Color(0xf4a082),
+    cloudShadow: new THREE.Color(0x442a4d),
+    bloomStrength: 0.44
+  },
+  dawn: {
+    zenith: new THREE.Color(0x284b7a),
+    mid: new THREE.Color(0x7d8eb5),
+    horizon: new THREE.Color(0xffcfa8),
+    fog: new THREE.Color(0x8fa1ba),
+    fogDensity: 0.011,
+    lightColor: new THREE.Color(0xffe1b8),
+    lightIntensity: 2.35,
+    hemiSky: new THREE.Color(0xb7d0ee),
+    hemiGround: new THREE.Color(0x2d4233),
+    hemiIntensity: 0.92,
+    rimColor: new THREE.Color(0xffe8b0),
+    rimIntensity: 0.45,
+    starIntensity: 0.08,
+    haloColor: new THREE.Color(0xffe5b0),
+    cloudTint: new THREE.Color(0xffe4cc),
+    cloudShadow: new THREE.Color(0x7c8ead),
+    bloomStrength: 0.32
+  },
+  day: {
+    zenith: new THREE.Color(0x2b6cb0),
+    mid: new THREE.Color(0x69a7d6),
+    horizon: new THREE.Color(0xc5e6e8),
+    fog: new THREE.Color(0x9bc9d6),
+    fogDensity: 0.0095,
+    lightColor: new THREE.Color(0xfff5db),
+    lightIntensity: 2.6,
+    hemiSky: new THREE.Color(0xb5e1ff),
+    hemiGround: new THREE.Color(0x365239),
+    hemiIntensity: 1.0,
+    rimColor: new THREE.Color(0xd2f7e8),
+    rimIntensity: 0.35,
+    starIntensity: 0.0,
+    haloColor: new THREE.Color(0xfff3c4),
+    cloudTint: new THREE.Color(0xf8fbff),
+    cloudShadow: new THREE.Color(0x9bb8cf),
+    bloomStrength: 0.25
+  }
+};
+
+export const SKY_RADIUS = 135;
+
+/**
+ * Erzeugt die prozedurale Himmelskuppel (GLSL-Shader mit Sternen & Halo),
+ * platzierbare Sonne / Mond sowie die vollständig gekoppelte 3D-Beleuchtung.
+ */
+export class SkySystem {
+  public readonly group = new THREE.Group();
+  public readonly skyDome: THREE.Mesh;
+  public readonly sunLight: THREE.DirectionalLight;
+  public readonly hemiLight: THREE.HemisphereLight;
+  public readonly rimLight: THREE.DirectionalLight;
+
+  private readonly skyMaterial: THREE.ShaderMaterial;
+  private readonly celestialGroup = new THREE.Group();
+  private readonly moonMesh: THREE.Mesh;
+  private readonly sunMesh: THREE.Mesh;
+  private readonly haloSprite: THREE.Sprite;
+
+  private body: SkyBodyType = 'moon';
+  private mood: SkyMood = 'moonlit';
+  private azimuth = -0.45;
+  private elevation = 0.46;
+  private celestialDir = new THREE.Vector3(0, 0.5, -1).normalize();
+
+  constructor(private readonly scene: THREE.Scene) {
+    this.group.name = 'SkySystem';
+
+    // 1. Prozeduraler Himmelsshader (Verlauf + Sterne + Sonnen-/Mond-Halo)
+    this.skyMaterial = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uZenith: { value: MOOD_PALETTES.moonlit.zenith.clone() },
+        uMid: { value: MOOD_PALETTES.moonlit.mid.clone() },
+        uHorizon: { value: MOOD_PALETTES.moonlit.horizon.clone() },
+        uHaloColor: { value: MOOD_PALETTES.moonlit.haloColor.clone() },
+        uCelestialDir: { value: this.celestialDir.clone() },
+        uStarIntensity: { value: 1.0 },
+        uTime: { value: 0 }
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uZenith;
+        uniform vec3 uMid;
+        uniform vec3 uHorizon;
+        uniform vec3 uHaloColor;
+        uniform vec3 uCelestialDir;
+        uniform float uStarIntensity;
+        uniform float uTime;
+        varying vec3 vWorldDir;
+
+        float hash31(vec3 p) {
+          p = fract(p * 0.1031);
+          p += dot(p, p.yzx + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          float h = clamp(dir.y, 0.0, 1.0);
+
+          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+          col = mix(col, uZenith, smoothstep(0.24, 0.85, h));
+
+          // Sanfter atmosphärischer Schein um Sonne oder Mond
+          float cDot = max(dot(dir, normalize(uCelestialDir)), 0.0);
+          float softHalo = pow(cDot, 10.0) * 0.42;
+          float tightHalo = pow(cDot, 90.0) * 0.55;
+          col += uHaloColor * (softHalo + tightHalo);
+
+          // Prozeduraler Sternenhimmel bei Nacht/Dämmerung
+          if (uStarIntensity > 0.01 && dir.y > 0.03) {
+            vec3 grid = floor(dir * 220.0);
+            float n = hash31(grid);
+            if (n > 0.9945) {
+              float twinkle = 0.6 + 0.4 * sin(uTime * (1.8 + fract(n * 73.1) * 3.0) + n * 100.0);
+              float starBright = smoothstep(0.9945, 0.9998, n) * twinkle * smoothstep(0.03, 0.25, dir.y);
+              col += vec3(0.88, 0.93, 1.0) * starBright * uStarIntensity * 1.4;
+            }
+          }
+
+          // Unterhalb des Horizonts sanft abdunkeln
+          if (dir.y < 0.0) {
+            col = mix(uHorizon, uHorizon * 0.42, clamp(-dir.y * 4.0, 0.0, 1.0));
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(SKY_RADIUS, 36, 24), this.skyMaterial);
+    this.skyDome.renderOrder = -10;
+    this.group.add(this.skyDome);
+
+    // 2. Prozeduraler Mond (mit Canvas-Kratern) & leuchtende Sonne
+    const moonTexture = this.createMoonCanvasTexture();
+    this.moonMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(5.6, 28, 28),
+      new THREE.MeshBasicMaterial({
+        map: moonTexture,
+        color: new THREE.Color(0xeef6ff),
+        fog: false
+      })
+    );
+
+    this.sunMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(6.2, 28, 28),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xfff1c2),
+        fog: false
+      })
+    );
+
+    this.haloSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.createGlowSpriteTexture(),
+        color: new THREE.Color(0xd2e9ff),
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false
+      })
+    );
+    this.haloSprite.scale.set(34, 34, 1);
+
+    this.celestialGroup.add(this.moonMesh, this.sunMesh, this.haloSprite);
+    this.group.add(this.celestialGroup);
+
+    // 3. Beleuchtung (gekoppelt an Sonne/Mond)
+    this.sunLight = new THREE.DirectionalLight(0xb8d4ff, 1.55);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 70;
+    const d = 14;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d + 4;
+    this.sunLight.shadow.camera.bottom = -d + 2;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.03;
+    this.group.add(this.sunLight);
+    this.group.add(this.sunLight.target);
+    this.sunLight.target.position.set(0, 3.2, 0);
+
+    this.hemiLight = new THREE.HemisphereLight(0x4b6fa8, 0x13221d, 0.72);
+    this.group.add(this.hemiLight);
+
+    // Mystisches Rand-/Gegenlicht für plastische Märchen-Silhouette
+    this.rimLight = new THREE.DirectionalLight(0x6ad6c8, 0.55);
+    this.rimLight.position.set(-10, 8, 12);
+    this.group.add(this.rimLight);
+
+    this.scene.add(this.group);
+    this.applyState({
+      body: this.body,
+      mood: this.mood,
+      azimuth: this.azimuth,
+      elevation: this.elevation,
+      clouds: [],
+      mist: []
+    });
+  }
+
+  public applyState(state: SkyStateData): number {
+    this.body = state.body;
+    this.mood = state.mood;
+    this.azimuth = state.azimuth;
+    this.elevation = THREE.MathUtils.clamp(state.elevation, 0.06, 1.5);
+
+    const palette = MOOD_PALETTES[this.mood];
+
+    // Kugelkoordinaten -> 3D-Richtung auf der Himmelskuppel
+    const cosEl = Math.cos(this.elevation);
+    this.celestialDir.set(
+      Math.sin(this.azimuth) * cosEl,
+      Math.sin(this.elevation),
+      -Math.cos(this.azimuth) * cosEl
+    ).normalize();
+
+    const celestialDist = SKY_RADIUS * 0.84;
+    this.celestialGroup.position.copy(this.celestialDir).multiplyScalar(celestialDist);
+
+    this.moonMesh.visible = this.body === 'moon';
+    this.sunMesh.visible = this.body === 'sun';
+    this.haloSprite.material.color.copy(palette.haloColor);
+    this.haloSprite.scale.setScalar(this.body === 'sun' ? 42 : 32);
+
+    // Shader-Farben & Nebel aktualisieren
+    this.skyMaterial.uniforms.uZenith.value.copy(palette.zenith);
+    this.skyMaterial.uniforms.uMid.value.copy(palette.mid);
+    this.skyMaterial.uniforms.uHorizon.value.copy(palette.horizon);
+    this.skyMaterial.uniforms.uHaloColor.value.copy(palette.haloColor);
+    this.skyMaterial.uniforms.uCelestialDir.value.copy(this.celestialDir);
+    this.skyMaterial.uniforms.uStarIntensity.value = palette.starIntensity;
+
+    // Nebel leicht erwärmen, wenn Sonne tief steht
+    const lowFactor = 1 - THREE.MathUtils.smoothstep(this.elevation, 0.06, 0.42);
+    const fogColor = palette.fog.clone();
+    if (this.body === 'sun' && this.mood !== 'moonlit') {
+      fogColor.lerp(new THREE.Color(0xd67d5e), lowFactor * 0.35);
+    }
+    this.scene.fog = new THREE.FogExp2(fogColor.getHex(), palette.fogDensity);
+
+    // Lichtposition exakt zur Sonne / zum Mond ausrichten
+    this.sunLight.position.copy(this.celestialDir).multiplyScalar(28);
+    this.sunLight.position.y = Math.max(3.5, this.sunLight.position.y);
+    this.sunLight.color.copy(palette.lightColor);
+    this.sunLight.intensity = palette.lightIntensity;
+
+    this.hemiLight.color.copy(palette.hemiSky);
+    this.hemiLight.groundColor.copy(palette.hemiGround);
+    this.hemiLight.intensity = palette.hemiIntensity;
+
+    // Gegenlicht leicht versetzt auf gegenüberliegende Seite
+    this.rimLight.position.set(
+      -this.celestialDir.x * 16,
+      7.5,
+      -this.celestialDir.z * 16
+    );
+    this.rimLight.color.copy(palette.rimColor);
+    this.rimLight.intensity = palette.rimIntensity;
+
+    return palette.bloomStrength;
+  }
+
+  public getCloudPalette(): { tint: THREE.Color; shadow: THREE.Color; celestialDir: THREE.Vector3 } {
+    const palette = MOOD_PALETTES[this.mood];
+    return {
+      tint: palette.cloudTint.clone(),
+      shadow: palette.cloudShadow.clone(),
+      celestialDir: this.celestialDir.clone()
+    };
+  }
+
+  public isNightLike(): boolean {
+    return this.mood === 'moonlit' || this.mood === 'twilight';
+  }
+
+  public update(elapsed: number): void {
+    this.skyMaterial.uniforms.uTime.value = elapsed;
+    // Ganz dezentes langsames Drehen des Mondes für Lebendigkeit
+    this.moonMesh.rotation.y = elapsed * 0.015;
+  }
+
+  private createMoonCanvasTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(size * 0.4, size * 0.38, 12, size * 0.5, size * 0.5, size * 0.65);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.65, '#dce8f8');
+      grad.addColorStop(1, '#a9bdd9');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+
+      // Sanfte prozedurale Krater
+      const craters = [
+        [0.32, 0.36, 22, 0.14],
+        [0.62, 0.28, 18, 0.12],
+        [0.54, 0.58, 28, 0.15],
+        [0.25, 0.64, 15, 0.11],
+        [0.74, 0.55, 16, 0.12],
+        [0.44, 0.22, 11, 0.09],
+        [0.68, 0.72, 12, 0.1]
+      ];
+      for (const [cx, cy, r, a] of craters) {
+        ctx.beginPath();
+        ctx.arc(cx * size, cy * size, r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(92, 116, 152, ${a})`;
+        ctx.fill();
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createGlowSpriteTexture(): THREE.CanvasTexture {
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+      grad.addColorStop(0.25, 'rgba(255, 255, 255, 0.42)');
+      grad.addColorStop(0.6, 'rgba(255, 255, 255, 0.12)');
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+}

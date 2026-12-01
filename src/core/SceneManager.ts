@@ -1,0 +1,188 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { PostProcessing } from './PostProcessing';
+
+export interface CameraTargetState {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  fov: number;
+}
+
+/**
+ * Verwaltet WebGL-Renderer, Szene, Kamera, OrbitControls sowie die weiche
+ * Überblendung zwischen freier 3D-Ansicht und der 2D-Projektions-Kamera im Edit Mode.
+ */
+export class SceneManager {
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly controls: OrbitControls;
+  public readonly postProcessing: PostProcessing;
+  public readonly canvas: HTMLCanvasElement;
+
+  private isEditCamera = false;
+  private editAngleRad = 0;
+  private editZoomForSky = false;
+  private transitionActive = false;
+  private desiredPos = new THREE.Vector3(0, 5.2, 16.5);
+  private desiredTarget = new THREE.Vector3(0, 4.3, 0);
+  private desiredFov = 45;
+
+  private savedViewPos = new THREE.Vector3(3.5, 5.4, 16.5);
+  private savedViewTarget = new THREE.Vector3(0, 4.2, 0);
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x111a2e, 0.014);
+
+    const width = canvas.clientWidth || window.innerWidth;
+    const height = canvas.clientHeight || window.innerHeight;
+
+    this.camera = new THREE.PerspectiveCamera(45, width / Math.max(1, height), 0.1, 320);
+    this.camera.position.copy(this.savedViewPos);
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true // Für PNG-Screenshots direkt aus dem Canvas
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(width, height, false);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.06;
+    this.controls.target.copy(this.savedViewTarget);
+    this.controls.minDistance = 6.5;
+    this.controls.maxDistance = 38;
+    this.controls.maxPolarAngle = Math.PI * 0.51;
+    this.controls.minPolarAngle = 0.15;
+    this.controls.enablePan = false;
+    this.controls.update();
+
+    this.postProcessing = new PostProcessing(this.renderer, this.scene, this.camera, width, height);
+  }
+
+  public enterEditMode(angleDeg: number, forSky: boolean): void {
+    if (!this.isEditCamera) {
+      this.savedViewPos.copy(this.camera.position);
+      this.savedViewTarget.copy(this.controls.target);
+    }
+    this.isEditCamera = true;
+    this.controls.enabled = false;
+    this.updateEditCamera(angleDeg, forSky);
+  }
+
+  public updateEditCamera(angleDeg: number, forSky: boolean): void {
+    this.editAngleRad = THREE.MathUtils.degToRad(angleDeg);
+    this.editZoomForSky = forSky;
+    if (!this.isEditCamera) return;
+
+    // Im 2D-Edit-Mode nutzen wir ein schmaleres FOV (weniger Perspektiv-Verzerrung = saubere 2D-Projektion).
+    // Für den Himmels-Tab zoomen wir etwas heraus und blicken leicht höher, damit viel Himmel sichtbar ist.
+    const aspect = this.camera.aspect || 1;
+    const portraitBoost = aspect < 0.85 ? 1.32 : aspect < 1.1 ? 1.12 : 1.0;
+
+    if (forSky) {
+      // Weiter Blick nach oben in den Himmel, damit Wolken & Sonne/Mond bis hoch über den Baum malbar sind
+      const dist = 24 * portraitBoost;
+      this.desiredFov = 64;
+      this.desiredTarget.set(0, 11.2, 0);
+      this.desiredPos.set(
+        Math.sin(this.editAngleRad) * dist,
+        3.6,
+        Math.cos(this.editAngleRad) * dist
+      );
+    } else {
+      const dist = 29 * portraitBoost;
+      this.desiredFov = 24;
+      this.desiredTarget.set(0, 4.35, 0);
+      this.desiredPos.set(
+        Math.sin(this.editAngleRad) * dist,
+        4.35,
+        Math.cos(this.editAngleRad) * dist
+      );
+    }
+    this.transitionActive = true;
+  }
+
+  public exitEditMode(): void {
+    if (!this.isEditCamera) return;
+    this.isEditCamera = false;
+    this.desiredPos.copy(this.savedViewPos);
+    this.desiredTarget.copy(this.savedViewTarget);
+    this.desiredFov = 45;
+    this.transitionActive = true;
+  }
+
+  public getEditAngleRad(): number {
+    return this.editAngleRad;
+  }
+
+  public isSkyEditView(): boolean {
+    return this.isEditCamera && this.editZoomForSky;
+  }
+
+  public resize(): void {
+    const parent = this.canvas.parentElement;
+    const width = parent ? parent.clientWidth : window.innerWidth;
+    const height = parent ? parent.clientHeight : window.innerHeight;
+    if (width <= 0 || height <= 0) return;
+
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+    this.postProcessing.resize(width, height);
+
+    if (this.isEditCamera) {
+      this.updateEditCamera(THREE.MathUtils.radToDeg(this.editAngleRad), this.editZoomForSky);
+    }
+  }
+
+  public update(dt: number): void {
+    if (this.transitionActive) {
+      const lerpFactor = 1 - Math.exp(-8.5 * Math.min(dt, 0.05));
+      this.camera.position.lerp(this.desiredPos, lerpFactor);
+      this.controls.target.lerp(this.desiredTarget, lerpFactor);
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, this.desiredFov, lerpFactor);
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(this.controls.target);
+
+      const posDist = this.camera.position.distanceTo(this.desiredPos);
+      const tgtDist = this.controls.target.distanceTo(this.desiredTarget);
+      const fovDiff = Math.abs(this.camera.fov - this.desiredFov);
+
+      if (posDist < 0.03 && tgtDist < 0.03 && fovDiff < 0.08) {
+        this.camera.position.copy(this.desiredPos);
+        this.controls.target.copy(this.desiredTarget);
+        this.camera.fov = this.desiredFov;
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(this.controls.target);
+        this.transitionActive = false;
+        if (!this.isEditCamera) {
+          this.controls.enabled = true;
+          this.controls.update();
+        }
+      }
+    } else if (!this.isEditCamera) {
+      this.controls.update();
+    } else {
+      this.camera.lookAt(this.controls.target);
+    }
+  }
+
+  public render(): void {
+    this.postProcessing.render(this.renderer, this.scene, this.camera);
+  }
+
+  public captureScreenshotDataUrl(): string {
+    this.render();
+    return this.canvas.toDataURL('image/png');
+  }
+}

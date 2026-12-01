@@ -1,0 +1,67 @@
+import * as THREE from 'three';
+import type { WindSystem } from '../core/WindSystem';
+import type {
+  BranchAnchorHit,
+  SurfaceHit,
+  VolumeZoneHit
+} from '../editor/ProjectionMapper';
+import type { PerchPoint, TreeSkeleton } from '../tree/types';
+
+export type PlacementMode =
+  | 'branch-stroke'
+  | 'surface-paint'
+  | 'branch-perch'
+  | 'tree-roam'
+  | 'volume-zone';
+
+export type ObjectCategory = 'animals' | 'mushrooms' | 'plants' | 'magic';
+
+export interface PlacementPayload {
+  branchAnchors?: BranchAnchorHit[];
+  surfaceHits?: SurfaceHit[];
+  perchPoint?: PerchPoint | null;
+  volumeZone?: VolumeZoneHit;
+}
+
+export interface ObjectSceneContext {
+  getSkeleton: () => TreeSkeleton | null;
+  wind: WindSystem;
+  isNight: () => boolean;
+}
+
+export interface PlacedObjectInstance {
+  id: string;
+  pluginId: string;
+  seed: number;
+  object3D: THREE.Object3D;
+  /** Referenzpunkt im 3D-Raum für Radiergummi/Entfernen */
+  anchorPosition: THREE.Vector3;
+  /** Serialisierbare Daten für Speichern/Laden */
+  data: Record<string, unknown>;
+  update?(dt: number, elapsed: number, ctx: ObjectSceneContext): void;
+  onTreeChanged?(skeleton: TreeSkeleton): void;
+  dispose(): void;
+}
+
+export interface SceneObjectPlugin {
+  id: string;
+  label: string;
+  hint: string;
+  icon: string;
+  category: ObjectCategory;
+  placementMode: PlacementMode;
+  /** Erzeugt eine Instanz aus einer interaktiven 2D-Edit-Eingabe */
+  createFromPlacement(
+    id: string,
+    seed: number,
+    payload: PlacementPayload,
+    ctx: ObjectSceneContext
+  ): PlacedObjectInstance | null;
+  /** Stellt eine Instanz aus gespeicherten JSON-Daten wieder her */
+  createFromData(
+    id: string,
+    seed: number,
+    data: Record<string, unknown>,
+    ctx: ObjectSceneContext
+  ): PlacedObjectInstance | null;
+}
