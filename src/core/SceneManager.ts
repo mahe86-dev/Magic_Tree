@@ -30,6 +30,7 @@ export class SceneManager {
 
   private savedViewPos = new THREE.Vector3(3.5, 5.4, 16.5);
   private savedViewTarget = new THREE.Vector3(0, 4.2, 0);
+  private getGroundHeight: ((x: number, z: number) => number) | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -61,12 +62,17 @@ export class SceneManager {
     this.controls.target.copy(this.savedViewTarget);
     this.controls.minDistance = 6.5;
     this.controls.maxDistance = 38;
-    this.controls.maxPolarAngle = Math.PI * 0.51;
+    // Tiefe Froschperspektive zulassen (Blick hoch in Baumkrone & Wolken); Bodengrenze wird dynamisch geklemmt
+    this.controls.maxPolarAngle = Math.PI * 0.68;
     this.controls.minPolarAngle = 0.15;
     this.controls.enablePan = false;
     this.controls.update();
 
     this.postProcessing = new PostProcessing(this.renderer, this.scene, this.camera, width, height);
+  }
+
+  public setGroundHeightProvider(fn: (x: number, z: number) => number): void {
+    this.getGroundHeight = fn;
   }
 
   public enterEditMode(angleDeg: number, forSky: boolean): void {
@@ -172,6 +178,15 @@ export class SceneManager {
       }
     } else if (!this.isEditCamera) {
       this.controls.update();
+      // Kamera sanft knapp über dem Boden halten, damit sie nie ins Gelände eintaucht
+      const groundY = this.getGroundHeight
+        ? this.getGroundHeight(this.camera.position.x, this.camera.position.z)
+        : -0.4;
+      const minCamY = groundY + 0.58;
+      if (this.camera.position.y < minCamY) {
+        this.camera.position.y = minCamY;
+        this.camera.lookAt(this.controls.target);
+      }
     } else {
       this.camera.lookAt(this.controls.target);
     }

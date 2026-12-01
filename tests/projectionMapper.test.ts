@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   mapScreenToSkySpherical,
   mapStrokeToBranchAnchors,
+  mapStrokeToLianaPlacement,
   mapTapToPerchPoint,
   projectWorldToScreen,
   screenToTree2D
@@ -90,5 +91,30 @@ describe('ProjectionMapper', () => {
 
     expect(Math.abs(reprojected.x - highClick.x)).toBeLessThan(1.5);
     expect(Math.abs(reprojected.y - highClick.y)).toBeLessThan(1.5);
+  });
+
+  it('erkennt eine bogen-/wellenförmig zwischen zwei Ästen gemalte Liane als Girlandenbogen', () => {
+    const cam = makeEditCamera();
+    const tree = generateTreeFromSketch('oak', createPresetSketch('oak'), 42);
+    const leftSeg = tree.skeleton.segments.find((s) => !s.isTrunk && s.end.x < -1.0 && s.end.y > 3.0)!;
+    const rightSeg = tree.skeleton.segments.find((s) => !s.isTrunk && s.end.x > 1.0 && s.end.y > 3.0)!;
+
+    const pLeft = projectWorldToScreen(leftSeg.end, cam, width, height);
+    const pRight = projectWorldToScreen(rightSeg.end, cam, width, height);
+
+    // U-förmigen Bogen zwischen linkem und rechtem Ast zeichnen
+    const wavyStroke = Array.from({ length: 11 }, (_, i) => {
+      const t = i / 10;
+      const x = pLeft.x + (pRight.x - pLeft.x) * t;
+      const y = pLeft.y + (pRight.y - pLeft.y) * t + Math.sin(t * Math.PI) * 95;
+      return { x, y };
+    });
+
+    const result = mapStrokeToLianaPlacement(wavyStroke, tree.skeleton, cam, width, height);
+    expect(result.arches.length).toBeGreaterThanOrEqual(1);
+    expect(result.arches[0].sag).toBeGreaterThan(0.35);
+    expect(result.arches[0].start.distanceTo(result.arches[0].end)).toBeGreaterThan(1.0);
+
+    tree.dispose();
   });
 });

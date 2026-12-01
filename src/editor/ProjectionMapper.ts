@@ -12,6 +12,17 @@ export interface BranchAnchorHit {
   dropLength: number;
 }
 
+export interface BranchArchHit {
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  sag: number;
+}
+
+export interface LianaPlacementHits {
+  anchors: BranchAnchorHit[];
+  arches: BranchArchHit[];
+}
+
 export interface SurfaceHit {
   position: THREE.Vector3;
   normal: THREE.Vector3;
@@ -163,6 +174,165 @@ export function mapStrokeToBranchAnchors(
   }
 
   return anchors;
+}
+
+/**
+ * Erkennt intelligent, ob der Nutzer mit dem Lianen-Werkzeug:
+ * - wellen- oder bogenförmig zwischen mehreren Ästen gemalt hat -> Lianen-Bögen (Girlanden), oder
+ * - senkrecht/kurz an Ästen gezogen hat -> klassische hängende Lianen.
+ */
+export function mapStrokeToLianaPlacement(
+  stroke: ScreenPoint[],
+  skeleton: TreeSkeleton,
+  camera: THREE.Camera,
+  width: number,
+  height: number
+): LianaPlacementHits {
+  if (stroke.length < 2 || skeleton.segments.length === 0) {
+    return {
+      anchors: mapStrokeToBranchAnchors(stroke, skeleton, camera, width, height),
+      arches: []
+    };
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of stroke) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const isHorizontalOrWavy = spanX > Math.max(45, spanY * 0.72);
+
+  if (!isHorizontalOrWavy) {
+    return {
+      anchors: mapStrokeToBranchAnchors(stroke, skeleton, camera, width, height),
+      arches: []
+    };
+  }
+
+  const candidateSegs = skeleton.segments.filter((s) => !s.isTrunk && s.end.y > 1.3);
+  const segsToUse = candidateSegs.length > 0 ? candidateSegs : skeleton.segments;
+  const projectedSegs = segsToUse.map((seg) => ({
+    seg,
+    a: projectWorldToScreen(seg.start, camera, width, height),
+    b: projectWorldToScreen(seg.end, camera, width, height)
+  }));
+
+  const maxPixelDist = Math.max(54, Math.min(width, height) * 0.11);
+
+  const findNearestBranch = (sp: ScreenPoint): THREE.Vector3 | null => {
+    let bestScore = Infinity;
+    let bestPos: THREE.Vector3 | null = null;
+    for (const item of projectedSegs) {
+      const { dist, t } = pointToSeg2D(sp.x, sp.y, item.a.x, item.a.y, item.b.x, item.b.y);
+      if (dist > maxPixelDist) continue;
+      const zDepth = item.a.z * (1 - t) + item.b.z * t;
+      const score = dist + zDepth * 14;
+      if (score < bestScore) {
+        bestScore = score;
+        bestPos = item.seg.start.clone().lerp(item.seg.end, t);
+      }
+    }
+    return bestPos;
+  };
+
+  // Schlüsselpunkte der Wellenlinie bestimmen: Start, Ende sowie lokale Hochpunkte (kleinstes screen.y)
+  const keyIndices: number[] = [0];
+  const windowSize = Math.max(2, Math.floor(stroke.length / 10));
+  for (let i = windowSize; i < stroke.length - windowSize; i++) {
+    const y = stroke[i].y;
+    let isPeak = true;
+    for (let k = -windowSize; k <= windowSize; k++) {
+      if (k !== 0 && stroke[i + k].y < y) {
+        isPeak = false;
+        break;
+      }
+    }
+    if (isPeak) {
+      // Nur aufnehmen, wenn ein echtes Tal davor lag (Wellenform!)
+      const prevIdx = keyIndices[keyIndices.length - 1];
+      let valleyY = y;
+      for (let j = prevIdx; j <= i; j++) {
+        if (stroke[j].y > valleyY) valleyY = stroke[j].y;
+      }
+      if (valleyY - y > 14 && Math.hypot(stroke[i].x - stroke[prevIdx].x, stroke[i].y - stroke[prevIdx].y) > 42) {
+        keyIndices.push(i);
+      }
+    }
+  }
+  if (keyIndices[keyIndices.length - 1] !== stroke.length - 1) {
+    keyIndices.push(stroke.length - 1);
+  }
+
+  // Für jeden Schlüsselpunkt den zugehörigen 3D-Ast-Ankerpunkt ermitteln
+  const pinnedNodes: Array<{ idx: number; pos: THREE.Vector3 }> = [];
+  for (const idx of keyIndices) {
+    const pos = findNearestBranch(stroke[idx]);
+    if (!pos) continue;
+    const prev = pinnedNodes[pinnedNodes.length - 1];
+    if (!prev || prev.pos.distanceTo(pos) >= 0.55) {
+      pinnedNodes.push({ idx, pos });
+    }
+  }
+
+  // Falls noch < 2 Anker gefunden wurden (z. B. sanfter flacher Bogen über mehrere Äste),
+  // zusätzlich gleichmäßig entlang des Strichs nach Endpunkten suchen
+  if (pinnedNodes.length < 2) {
+    const fallbackAnchors = mapStrokeToBranchAnchors(stroke, skeleton, camera, width, height);
+    if (fallbackAnchors.length >= 2) {
+      const first = fallbackAnchors[0].position;
+      const last = fallbackAnchors[fallbackAnchors.length - 1].position;
+      if (first.distanceTo(last) >= 0.55) {
+        pinnedNodes.length = 0;
+        pinnedNodes.push({ idx: 0, pos: first }, { idx: stroke.length - 1, pos: last });
+      }
+    }
+  }
+
+  if (pinnedNodes.length >= 2) {
+    const arches: BranchArchHit[] = [];
+    for (let i = 0; i < pinnedNodes.length - 1; i++) {
+      const a = pinnedNodes[i];
+      const b = pinnedNodes[i + 1];
+      const chordDist = a.pos.distanceTo(b.pos);
+      if (chordDist < 0.45) continue;
+
+      // Durchhang (Sag) aus dem tiefsten Punkt des Strichs zwischen beiden Ankern ableiten
+      const topLineY = (stroke[a.idx].y + stroke[b.idx].y) * 0.5;
+      let maxDipPx = 0;
+      for (let k = a.idx; k <= b.idx; k++) {
+        const dip = stroke[k].y - topLineY;
+        if (dip > maxDipPx) maxDipPx = dip;
+      }
+      const dipWorld = (maxDipPx / Math.max(1, height)) * 9.0;
+      const minSag = Math.max(0.32, chordDist * 0.24);
+      const maxSafeSag = Math.max(0.35, Math.min(a.pos.y, b.pos.y) - 0.55);
+      const sag = THREE.MathUtils.clamp(Math.max(minSag, dipWorld), 0.28, Math.min(2.6, maxSafeSag));
+
+      arches.push({
+        start: a.pos.clone(),
+        end: b.pos.clone(),
+        sag
+      });
+    }
+
+    if (arches.length > 0) {
+      return { anchors: [], arches };
+    }
+  }
+
+  // Fallback: klassische hängende Lianen
+  return {
+    anchors: mapStrokeToBranchAnchors(stroke, skeleton, camera, width, height),
+    arches: []
+  };
 }
 
 /**

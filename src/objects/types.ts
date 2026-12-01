@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
 import type {
   BranchAnchorHit,
+  BranchArchHit,
   SurfaceHit,
   VolumeZoneHit
 } from '../editor/ProjectionMapper';
@@ -18,6 +19,7 @@ export type ObjectCategory = 'animals' | 'mushrooms' | 'plants' | 'magic';
 
 export interface PlacementPayload {
   branchAnchors?: BranchAnchorHit[];
+  branchArches?: BranchArchHit[];
   surfaceHits?: SurfaceHit[];
   perchPoint?: PerchPoint | null;
   volumeZone?: VolumeZoneHit;

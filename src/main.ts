@@ -11,7 +11,7 @@ import { WindSystem } from './core/WindSystem';
 import { EditOverlay } from './editor/EditOverlay';
 import {
   mapScreenToSkySpherical,
-  mapStrokeToBranchAnchors,
+  mapStrokeToLianaPlacement,
   mapStrokeToSurfaceHits,
   mapStrokeToVolumeZone,
   mapTapToPerchPoint,
@@ -59,6 +59,7 @@ function bootstrap(): void {
   const cloudSystem = new CloudSystem(sceneManager.scene);
   const mistSystem = new MistSystem(sceneManager.scene);
   const groundClearing = new GroundClearing(sceneManager.scene, wind);
+  sceneManager.setGroundHeightProvider((x, z) => groundClearing.getHeightAt(x, z));
 
   let currentTree: GeneratedTree | null = null;
   let currentSketch: TreeSketchData = createPresetSketch(state.species);
@@ -174,13 +175,15 @@ function bootstrap(): void {
 
       const payload: PlacementPayload = {};
       if (plugin.placementMode === 'branch-stroke') {
-        payload.branchAnchors = mapStrokeToBranchAnchors(
+        const lianaHits = mapStrokeToLianaPlacement(
           stroke,
           currentTree.skeleton,
           camera,
           width,
           height
         );
+        payload.branchAnchors = lianaHits.anchors;
+        payload.branchArches = lianaHits.arches;
       } else if (plugin.placementMode === 'surface-paint') {
         const targets =
           plugin.id === 'tree-mushroom'
