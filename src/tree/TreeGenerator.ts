@@ -62,7 +62,7 @@ export function generateTreeFromSketch(
   const group = new THREE.Group();
   group.name = `Tree_${species}`;
 
-  const barkGeometry = buildBranchGeometry(skeleton.segments);
+  const barkGeometry = buildBranchGeometry(skeleton.segments, skeleton.nodes);
   const barkMaterial = createBarkMaterial(species);
   const barkMesh = new THREE.Mesh(barkGeometry, barkMaterial);
   barkMesh.castShadow = true;
@@ -714,7 +714,10 @@ function buildSkeletonMetadata(
  * Erzeugt ein einziges kombiniertes, verjüngtes 3D-Rindenmesh aus allen Astsegmenten
  * (nur 1 Draw-Call für den gesamten Stamm + alle Äste!).
  */
-function buildBranchGeometry(segments: BranchSegment[]): THREE.BufferGeometry {
+function buildBranchGeometry(
+  segments: BranchSegment[],
+  nodes: BranchNode[]
+): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
@@ -741,9 +744,9 @@ function buildBranchGeometry(segments: BranchSegment[]): THREE.BufferGeometry {
     binorm.crossVectors(side, dir).normalize();
 
     const radialSegs = seg.radiusStart > 0.22 ? 8 : seg.radiusStart > 0.1 ? 6 : 5;
-    // Leicht überlappende Enden verhindern Lücken in Astgabeln
-    const startPos = seg.start.clone().addScaledVector(dir, -seg.radiusStart * 0.18);
-    const endPos = seg.end.clone().addScaledVector(dir, seg.radiusEnd * 0.15);
+    // Überlappende Enden + Gelenkkugeln schließen jeden Astknick sauber ab
+    const startPos = seg.start.clone().addScaledVector(dir, -seg.radiusStart * 0.24);
+    const endPos = seg.end.clone().addScaledVector(dir, seg.radiusEnd * 0.2);
 
     const ringCount = radialSegs + 1;
     for (let ring = 0; ring < 2; ring++) {
@@ -780,6 +783,48 @@ function buildBranchGeometry(segments: BranchSegment[]): THREE.BufferGeometry {
     }
 
     vertexOffset += ringCount * 2;
+  }
+
+  // Geschlossene Gelenk-Kugeln an allen Ast-Knoten, Knicken und Spitzen (selber Draw-Call, 0 Lücken!)
+  for (const node of nodes) {
+    const r = node.radius * 0.99;
+    if (r < 0.015) continue;
+
+    const latSegs = r > 0.16 ? 6 : 4;
+    const lonSegs = r > 0.16 ? 8 : 6;
+    const stride = lonSegs + 1;
+
+    for (let lat = 0; lat <= latSegs; lat++) {
+      const v = lat / latSegs;
+      const theta = v * Math.PI;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+
+      for (let lon = 0; lon <= lonSegs; lon++) {
+        const u = lon / lonSegs;
+        const phi = u * Math.PI * 2;
+        const nx = sinT * Math.cos(phi);
+        const ny = cosT;
+        const nz = sinT * Math.sin(phi);
+
+        positions.push(node.position.x + nx * r, node.position.y + ny * r, node.position.z + nz * r);
+        normals.push(nx, ny, nz);
+        uvs.push(u, v * 0.5);
+      }
+    }
+
+    for (let lat = 0; lat < latSegs; lat++) {
+      for (let lon = 0; lon < lonSegs; lon++) {
+        const a = vertexOffset + lat * stride + lon;
+        const b = a + stride;
+        const c = a + 1;
+        const d = b + 1;
+        indices.push(a, c, b);
+        indices.push(c, d, b);
+      }
+    }
+
+    vertexOffset += (latSegs + 1) * stride;
   }
 
   const geom = new THREE.BufferGeometry();

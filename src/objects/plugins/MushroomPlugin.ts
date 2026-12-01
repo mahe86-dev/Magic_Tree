@@ -18,40 +18,48 @@ export interface SerializedGroundMushroomSpot {
 
 type MushroomVariety = 'fly-agaric' | 'chanterelle' | 'porcini';
 
+/**
+ * Profilpunkte laufen strikt von unten/innen -> Außenrand -> oben/Mitte,
+ * damit alle Normalen der LatheGeometry sauber nach außen zeigen und kein Hohlraum entsteht.
+ */
 function createFlyAgaricCapGeom(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.001, 0.145),
-      new THREE.Vector2(0.085, 0.138),
-      new THREE.Vector2(0.16, 0.095),
-      new THREE.Vector2(0.2, 0.03),
-      new THREE.Vector2(0.185, 0.0),
-      new THREE.Vector2(0.04, 0.022)
+      new THREE.Vector2(0.001, 0.022),
+      new THREE.Vector2(0.14, 0.012),
+      new THREE.Vector2(0.188, 0.0),
+      new THREE.Vector2(0.205, 0.032),
+      new THREE.Vector2(0.165, 0.098),
+      new THREE.Vector2(0.088, 0.14),
+      new THREE.Vector2(0.001, 0.148)
     ],
-    12
+    14
   );
 }
 
 function createFlyAgaricStemGeom(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(
     [
+      new THREE.Vector2(0.001, 0.0),
       new THREE.Vector2(0.058, 0.0),
       new THREE.Vector2(0.044, 0.1),
       new THREE.Vector2(0.036, 0.19),
-      new THREE.Vector2(0.042, 0.25)
+      new THREE.Vector2(0.042, 0.25),
+      new THREE.Vector2(0.001, 0.25)
     ],
-    8
+    10
   );
 }
 
-/** Trichterförmiger, welliger goldgelber Pfifferling */
+/** Trichterförmiger, welliger goldgelber Pfifferling (komplett geschlossen) */
 function createChanterelleGeom(): THREE.BufferGeometry {
   const geom = new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.032, 0.0),
-      new THREE.Vector2(0.038, 0.09),
-      new THREE.Vector2(0.068, 0.17),
-      new THREE.Vector2(0.145, 0.235),
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.034, 0.0),
+      new THREE.Vector2(0.04, 0.09),
+      new THREE.Vector2(0.072, 0.17),
+      new THREE.Vector2(0.148, 0.235),
       new THREE.Vector2(0.165, 0.228),
       new THREE.Vector2(0.095, 0.205),
       new THREE.Vector2(0.025, 0.175),
@@ -76,30 +84,33 @@ function createChanterelleGeom(): THREE.BufferGeometry {
   return geom;
 }
 
-/** Kräftiger, bauchiger Steinpilz-Stiel & kastanienbrauner praller Hut */
+/** Kräftiger, bauchiger Steinpilz-Stiel & geschlossener kastanienbrauner praller Hut */
 function createPorciniStemGeom(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.072, 0.0),
-      new THREE.Vector2(0.105, 0.065),
-      new THREE.Vector2(0.092, 0.14),
-      new THREE.Vector2(0.068, 0.21)
+      new THREE.Vector2(0.001, 0.0),
+      new THREE.Vector2(0.074, 0.0),
+      new THREE.Vector2(0.108, 0.065),
+      new THREE.Vector2(0.095, 0.14),
+      new THREE.Vector2(0.072, 0.21),
+      new THREE.Vector2(0.001, 0.21)
     ],
-    10
+    12
   );
 }
 
 function createPorciniCapGeom(): THREE.LatheGeometry {
   return new THREE.LatheGeometry(
     [
-      new THREE.Vector2(0.001, 0.16),
-      new THREE.Vector2(0.1, 0.155),
-      new THREE.Vector2(0.185, 0.115),
-      new THREE.Vector2(0.22, 0.045),
-      new THREE.Vector2(0.205, 0.0),
-      new THREE.Vector2(0.065, 0.015)
+      new THREE.Vector2(0.001, 0.016),
+      new THREE.Vector2(0.16, 0.006),
+      new THREE.Vector2(0.208, 0.0),
+      new THREE.Vector2(0.225, 0.048),
+      new THREE.Vector2(0.19, 0.118),
+      new THREE.Vector2(0.105, 0.158),
+      new THREE.Vector2(0.001, 0.166)
     ],
-    14
+    16
   );
 }
 
@@ -160,14 +171,14 @@ function buildGroundMushroomInstance(
       anchorPos.y += s.y;
       anchorPos.z += s.z;
       const growDir = new THREE.Vector3(s.nx, s.ny, s.nz).normalize().lerp(up, 0.72).normalize();
-      const clusterCount = 2 + Math.floor(rng() * 3);
+      const clusterCount = 1 + Math.floor(rng() * 2);
       for (let i = 0; i < clusterCount; i++) {
         const mGroup = new THREE.Group();
-        const scale = i === 0 ? randRange(rng, 0.95, 1.4) : randRange(rng, 0.52, 0.95);
+        const scale = i === 0 ? randRange(rng, 0.95, 1.35) : randRange(rng, 0.55, 0.92);
         mGroup.position.set(
-          s.x + (i === 0 ? 0 : randRange(rng, -0.18, 0.18)),
+          s.x + (i === 0 ? 0 : randRange(rng, -0.22, 0.22)),
           s.y - 0.02,
-          s.z + (i === 0 ? 0 : randRange(rng, -0.18, 0.18))
+          s.z + (i === 0 ? 0 : randRange(rng, -0.22, 0.22))
         );
         mGroup.quaternion.setFromUnitVectors(up, growDir);
         mGroup.rotateY(rng() * Math.PI * 2);
@@ -211,11 +222,11 @@ function buildGroundMushroomInstance(
       anchorPos.y += s.y;
       anchorPos.z += s.z;
       const growDir = new THREE.Vector3(s.nx, s.ny, s.nz).normalize().lerp(up, 0.78).normalize();
-      // Pfifferlinge wachsen gern in dichten goldgelben Grüppchen
-      const clusterCount = 4 + Math.floor(rng() * 3);
+      // Luftigere goldgelbe Pfifferling-Grüppchen (2–3 pro Punkt)
+      const clusterCount = 2 + Math.floor(rng() * 2);
       for (let i = 0; i < clusterCount; i++) {
         const mesh = new THREE.Mesh(chanGeom, chanMat);
-        const scale = randRange(rng, 0.65, 1.25);
+        const scale = randRange(rng, 0.68, 1.2);
         mesh.position.set(
           s.x + randRange(rng, -0.2, 0.2),
           s.y - 0.02,
@@ -241,7 +252,7 @@ function buildGroundMushroomInstance(
       anchorPos.y += s.y;
       anchorPos.z += s.z;
       const growDir = new THREE.Vector3(s.nx, s.ny, s.nz).normalize().lerp(up, 0.8).normalize();
-      const clusterCount = 2 + Math.floor(rng() * 2);
+      const clusterCount = 1 + (rng() > 0.5 ? 1 : 0);
       for (let i = 0; i < clusterCount; i++) {
         const mGroup = new THREE.Group();
         const scale = i === 0 ? randRange(rng, 1.05, 1.48) : randRange(rng, 0.62, 1.0);
@@ -310,15 +321,25 @@ function makeMushroomPlugin(
     createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
       const hits = payload.surfaceHits ?? [];
       if (hits.length === 0) return null;
-      const spots: SerializedGroundMushroomSpot[] = hits.map((h) => ({
-        x: h.position.x,
-        y: h.position.y,
-        z: h.position.z,
-        nx: h.normal.x,
-        ny: h.normal.y,
-        nz: h.normal.z
-      }));
-      return buildGroundMushroomInstance(instId, id, variety, seed, spots);
+      // Ausgedünnte Auswahl (mind. 0.58m Abstand, max. 4 Stellen pro Strich), damit Gruppen locker wirken
+      const thinned: SerializedGroundMushroomSpot[] = [];
+      for (const h of hits) {
+        if (thinned.length >= 4) break;
+        const tooClose = thinned.some(
+          (t) => Math.hypot(t.x - h.position.x, t.y - h.position.y, t.z - h.position.z) < 0.58
+        );
+        if (!tooClose) {
+          thinned.push({
+            x: h.position.x,
+            y: h.position.y,
+            z: h.position.z,
+            nx: h.normal.x,
+            ny: h.normal.y,
+            nz: h.normal.z
+          });
+        }
+      }
+      return buildGroundMushroomInstance(instId, id, variety, seed, thinned);
     },
 
     createFromData(instId: string, seed: number, data: Record<string, unknown>) {

@@ -272,6 +272,7 @@ export class SkySystem {
       clouds: [],
       mist: [],
       rainbows: [],
+      auroras: [],
       weather: 'none'
     });
   }

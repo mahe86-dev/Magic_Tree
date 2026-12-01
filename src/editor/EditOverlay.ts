@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AppStateSnapshot } from '../core/AppState';
+import { AURORA_PALETTES } from '../environment/AuroraSystem';
 import type { Point2D, TreeSkeleton, TreeSketchData } from '../tree/types';
 import {
   projectWorldToScreen,
@@ -14,6 +15,7 @@ export interface EditOverlayCallbacks {
   onSkyCloudStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyMistStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyRainbowStrokeComplete: (stroke: ScreenPoint[]) => void;
+  onSkyAuroraStrokeComplete: (stroke: ScreenPoint[]) => void;
 }
 
 /**
@@ -288,6 +290,20 @@ export class EditOverlay {
       ctx.moveTo(start.x, start.y);
       ctx.quadraticCurveTo(midX, peakY * 2 - (start.y + end.y) * 0.5, end.x, end.y);
       ctx.stroke();
+    } else if (state.skyTool === 'aurora' && this.liveScreenStroke.length > 1) {
+      const pal = AURORA_PALETTES[state.auroraPalette] ?? AURORA_PALETTES.emerald;
+      ctx.strokeStyle = pal.previewCss;
+      ctx.lineWidth = 20;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = pal.previewCss;
+      ctx.shadowBlur = 24;
+      ctx.beginPath();
+      ctx.moveTo(this.liveScreenStroke[0].x, this.liveScreenStroke[0].y);
+      for (let i = 1; i < this.liveScreenStroke.length; i++) {
+        ctx.lineTo(this.liveScreenStroke[i].x, this.liveScreenStroke[i].y);
+      }
+      ctx.stroke();
     } else if (state.skyTool === 'celestial' && this.liveScreenStroke.length > 0) {
       const last = this.liveScreenStroke[this.liveScreenStroke.length - 1];
       ctx.strokeStyle = state.sky.body === 'sun' ? 'rgba(255, 228, 130, 0.9)' : 'rgba(198, 226, 255, 0.9)';
@@ -405,7 +421,11 @@ export class EditOverlay {
       if (state.editTab === 'tree') {
         const treePt = screenToTree2D(pt, this.getCamera(), this.width, this.height);
         this.liveTreeStroke = treePt ? [treePt] : [];
-      } else if (state.editTab === 'sky' && state.skyTool === 'celestial') {
+      } else if (
+        state.editTab === 'sky' &&
+        state.skyCategory === 'celestial' &&
+        state.skyTool === 'celestial'
+      ) {
         this.callbacks.onSkyCelestialDrag(pt, false);
       }
     });
@@ -423,7 +443,11 @@ export class EditOverlay {
         if (state.editTab === 'tree') {
           const treePt = screenToTree2D(pt, this.getCamera(), this.width, this.height);
           if (treePt) this.liveTreeStroke.push(treePt);
-        } else if (state.editTab === 'sky' && state.skyTool === 'celestial') {
+        } else if (
+          state.editTab === 'sky' &&
+          state.skyCategory === 'celestial' &&
+          state.skyTool === 'celestial'
+        ) {
           this.callbacks.onSkyCelestialDrag(pt, false);
         }
       }
@@ -448,6 +472,7 @@ export class EditOverlay {
       } else if (state.editTab === 'objects') {
         this.callbacks.onObjectStrokeComplete(state.activeObjectTool, screenStroke);
       } else if (state.editTab === 'sky') {
+        if (state.skyCategory === 'mood' || state.skyCategory === 'weather') return;
         if (state.skyTool === 'celestial') {
           this.callbacks.onSkyCelestialDrag(screenStroke[screenStroke.length - 1], true);
         } else if (state.skyTool === 'clouds') {
@@ -456,6 +481,8 @@ export class EditOverlay {
           this.callbacks.onSkyMistStrokeComplete(screenStroke);
         } else if (state.skyTool === 'rainbow') {
           this.callbacks.onSkyRainbowStrokeComplete(screenStroke);
+        } else if (state.skyTool === 'aurora') {
+          this.callbacks.onSkyAuroraStrokeComplete(screenStroke);
         }
       }
     };

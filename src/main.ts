@@ -2,8 +2,10 @@ import './ui/styles.css';
 import * as THREE from 'three';
 import {
   AppState,
+  type AuroraPaletteId,
   type BaukastenFilterCategory,
   type SerializedScene,
+  type SkyCategory,
   type SkyMood,
   type WeatherType
 } from './core/AppState';
@@ -18,6 +20,7 @@ import {
   mapTapToPerchPoint,
   type ScreenPoint
 } from './editor/ProjectionMapper';
+import { AURORA_SPHERE_RADIUS, AuroraSystem } from './environment/AuroraSystem';
 import {
   CELESTIAL_SPHERE_RADIUS,
   CLOUD_SPHERE_RADIUS,
@@ -70,6 +73,7 @@ function bootstrap(): void {
   const cloudSystem = new CloudSystem(sceneManager.scene);
   const mistSystem = new MistSystem(sceneManager.scene);
   const rainbowSystem = new RainbowSystem(sceneManager.scene);
+  const auroraSystem = new AuroraSystem(sceneManager.scene);
   const groundClearing = new GroundClearing(sceneManager.scene, wind);
   const weatherSystem = new WeatherSystem(sceneManager.scene, (x, z) =>
     groundClearing.getHeightAt(x, z)
@@ -116,7 +120,8 @@ function bootstrap(): void {
   const applySkyAndClouds = (
     rebuildClouds = false,
     rebuildMist = false,
-    rebuildRainbows = false
+    rebuildRainbows = false,
+    rebuildAuroras = false
   ): void => {
     const bloomStrength = skySystem.applyState(state.sky);
     sceneManager.postProcessing.setBloomStrength(bloomStrength);
@@ -135,6 +140,11 @@ function bootstrap(): void {
       rainbowSystem.syncRainbows(state.sky.rainbows, skySystem.isNightLike());
     } else {
       rainbowSystem.setNightMode(skySystem.isNightLike());
+    }
+    if (rebuildAuroras) {
+      auroraSystem.syncAuroras(state.sky.auroras, skySystem.isNightLike());
+    } else {
+      auroraSystem.setNightMode(skySystem.isNightLike());
     }
     weatherSystem.setWeather(state.sky.weather ?? 'none');
     groundClearing.setSnowTarget(state.sky.weather === 'snow');
@@ -353,9 +363,26 @@ function bootstrap(): void {
         baseElevation,
         peakElevation
       });
-      applySkyAndClouds(false, false, true);
+      applySkyAndClouds(false, false, true, false);
       persistScene();
       hud.showToast('🌈 Regenbogen hinzugefügt');
+    },
+
+    onSkyAuroraStrokeComplete(stroke: ScreenPoint[]) {
+      if (stroke.length < 2) return;
+      const { width, height } = editOverlay.getSize();
+      const points = stroke.map((p) =>
+        mapScreenToSkySpherical(p, sceneManager.camera, width, height, AURORA_SPHERE_RADIUS, 0.1)
+      );
+      state.sky.auroras.push({
+        id: `aurora-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        points,
+        palette: state.auroraPalette,
+        seed: Math.floor(Math.random() * 999999)
+      });
+      applySkyAndClouds(false, false, false, true);
+      persistScene();
+      hud.showToast('🌌 Nordlicht hinzugefügt');
     }
   });
 
@@ -498,8 +525,24 @@ function bootstrap(): void {
       syncObjectMeta();
     },
 
+    onSelectSkyCategory(category: SkyCategory) {
+      state.skyCategory = category;
+      if (category === 'celestial') {
+        state.skyTool = 'celestial';
+      } else if (category === 'clouds' && state.skyTool !== 'clouds' && state.skyTool !== 'mist') {
+        state.skyTool = 'clouds';
+      } else if (category === 'effects' && state.skyTool !== 'rainbow' && state.skyTool !== 'aurora') {
+        state.skyTool = 'rainbow';
+      }
+      state.emit();
+    },
+
     onSelectSkyTool(tool) {
       state.setSkyTool(tool);
+    },
+
+    onSelectAuroraPalette(palette: AuroraPaletteId) {
+      state.setAuroraPalette(palette);
     },
 
     onSelectSkyBody(body) {
@@ -549,9 +592,16 @@ function bootstrap(): void {
 
     onClearRainbows() {
       state.sky.rainbows = [];
-      applySkyAndClouds(false, false, true);
+      applySkyAndClouds(false, false, true, false);
       persistScene();
       hud.showToast('Regenbogen gelöscht');
+    },
+
+    onClearAuroras() {
+      state.sky.auroras = [];
+      applySkyAndClouds(false, false, false, true);
+      persistScene();
+      hud.showToast('Nordlichter gelöscht');
     },
 
     onSetWindStrength(value) {
@@ -626,12 +676,13 @@ function bootstrap(): void {
       clouds: saved.sky?.clouds ?? [],
       mist: saved.sky?.mist ?? [],
       rainbows: saved.sky?.rainbows ?? [],
+      auroras: saved.sky?.auroras ?? [],
       weather: saved.sky?.weather ?? 'none'
     };
     currentSketch = saved.sketch ?? createPresetSketch(state.species);
 
     editOverlay.setSketch(currentSketch);
-    applySkyAndClouds(true, true, true);
+    applySkyAndClouds(true, true, true, true);
     rebuildTree(state.species, currentSketch, state.treeSeed);
     objectManager.loadSerialized(saved.objects ?? []);
     state.objectCount = objectManager.getCount();
@@ -647,8 +698,9 @@ function bootstrap(): void {
     state.sky.clouds = createDefaultClouds();
     state.sky.mist = [];
     state.sky.rainbows = [];
+    state.sky.auroras = [];
     state.sky.weather = 'none';
-    applySkyAndClouds(true, true, true);
+    applySkyAndClouds(true, true, true, true);
     currentSketch = createPresetSketch('oak');
     editOverlay.setSketch(currentSketch);
     rebuildTree('oak', currentSketch, state.treeSeed);
@@ -664,6 +716,7 @@ function bootstrap(): void {
   window.addEventListener('resize', () => {
     sceneManager.resize();
     editOverlay.resize();
+    hud.render(state.getSnapshot());
   });
 
   const clock = new THREE.Clock();
@@ -675,6 +728,7 @@ function bootstrap(): void {
     cloudSystem.update(dt, wind);
     mistSystem.update(dt, wind.elapsed, wind);
     rainbowSystem.update(wind.elapsed);
+    auroraSystem.update(wind.elapsed);
     weatherSystem.update(dt, wind.elapsed, wind);
     groundClearing.update(dt);
     objectManager.update(dt, wind.elapsed);

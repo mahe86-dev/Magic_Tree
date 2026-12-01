@@ -17,23 +17,50 @@ interface SerializedShelfSpot {
 }
 
 /**
- * Erzeugt eine halbkreisförmige, leicht wellige Konsolen-/Baumpilz-Geometrie
- * (wächst waagerecht aus der Rinde entlang +Z).
+ * Erzeugt eine komplett geschlossene, abgerundete Konsolen-/Baumpilz-Geometrie (ExtrudeGeometry)
+ * ohne offene Rückseite oder Lücken – wächst waagerecht aus der Rinde entlang +Z.
  */
 function createBracketShelfGeometry(): THREE.BufferGeometry {
-  const geom = new THREE.CylinderGeometry(0.24, 0.19, 0.055, 12, 1, false, -Math.PI * 0.5, Math.PI);
-  // Zylinder so drehen & verschieben, dass die flache Rückseite im Stamm steckt und der Fächer nach +Z ragt
-  geom.rotateY(Math.PI * 0.5);
+  const shape = new THREE.Shape();
+  const radiusX = 0.25;
+  const radiusZ = 0.22;
+  const steps = 16;
+
+  // Geschlossene halbrunde Fächerform (flache Rückseite bei y=-0.04 tief im Stamm verankert)
+  shape.moveTo(-radiusX * 0.88, -0.04);
+  for (let i = 0; i <= steps; i++) {
+    const angle = Math.PI - (i / steps) * Math.PI; // PI (links) -> 0 (rechts)
+    const wobble = 1 + Math.sin(angle * 5) * 0.06;
+    const x = Math.cos(angle) * radiusX * wobble;
+    const y = Math.sin(angle) * radiusZ * wobble;
+    shape.lineTo(x, y);
+  }
+  shape.lineTo(radiusX * 0.88, -0.04);
+  shape.closePath();
+
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.032,
+    bevelEnabled: true,
+    bevelThickness: 0.018,
+    bevelSize: 0.016,
+    bevelSegments: 2,
+    curveSegments: 12
+  });
+
+  // In die horizontale XZ-Ebene kippen (Fächer zeigt nach +Z, Oberseite nach +Y)
+  geom.rotateX(Math.PI * 0.5);
+  geom.translate(0, 0.024, 0);
+
+  // Oberseite leicht nach oben wölben, Unterseite sanft verjüngen
   const pos = geom.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
-    const dist = Math.hypot(x, z);
-    // Organischer welliger Rand & leicht gewölbte Oberseite
-    const ripple = Math.sin(Math.atan2(x, Math.max(0.01, z)) * 5) * 0.012 * (dist / 0.24);
-    const dome = y > 0 ? Math.max(0, 1 - dist / 0.28) * 0.032 : 0;
-    pos.setXYZ(i, x * 1.15, y + ripple + dome, z * 0.95);
+    const dist = Math.hypot(x / radiusX, Math.max(0, z) / radiusZ);
+    const dome = y > 0 ? Math.max(0, 1 - dist * 0.85) * 0.032 : 0;
+    const ripple = Math.sin(Math.atan2(x, Math.max(0.02, z)) * 5) * 0.008 * Math.min(1, dist);
+    pos.setXYZ(i, x, y + dome + ripple, z);
   }
   geom.computeVertexNormals();
   return geom;
@@ -87,11 +114,11 @@ function buildTreeMushroomInstance(
 
     const baseYaw = Math.atan2(horizNormal.x, horizNormal.z);
 
-    // 3–5 schichtweise gestapelte Konsolenpilze wie eine kleine Märchen-Treppe an der Rinde
-    const tierCount = 3 + Math.floor(rng() * 3);
+    // 2–3 luftige Konsolenpilz-Etagen pro Stelle
+    const tierCount = 2 + (rng() > 0.55 ? 1 : 0);
     for (let t = 0; t < tierCount; t++) {
       const shelfGroup = new THREE.Group();
-      const yOffset = (t - (tierCount - 1) * 0.5) * randRange(rng, 0.09, 0.14);
+      const yOffset = (t - (tierCount - 1) * 0.5) * randRange(rng, 0.12, 0.18);
       const sideOffset = randRange(rng, -0.1, 0.1);
       const sideVec = new THREE.Vector3(-horizNormal.z, 0, horizNormal.x);
 
@@ -156,14 +183,24 @@ export const TreeMushroomPlugin: SceneObjectPlugin = {
   createFromPlacement(id: string, seed: number, payload: PlacementPayload) {
     const hits = payload.surfaceHits ?? [];
     if (hits.length === 0) return null;
-    const spots: SerializedShelfSpot[] = hits.map((h) => ({
-      x: h.position.x,
-      y: h.position.y,
-      z: h.position.z,
-      nx: h.normal.x,
-      ny: h.normal.y,
-      nz: h.normal.z
-    }));
+    // Ausdünnen (mind. 0.48m Abstand, max. 3 Gruppen pro Strich)
+    const spots: SerializedShelfSpot[] = [];
+    for (const h of hits) {
+      if (spots.length >= 3) break;
+      const tooClose = spots.some(
+        (s) => Math.hypot(s.x - h.position.x, s.y - h.position.y, s.z - h.position.z) < 0.48
+      );
+      if (!tooClose) {
+        spots.push({
+          x: h.position.x,
+          y: h.position.y,
+          z: h.position.z,
+          nx: h.normal.x,
+          ny: h.normal.y,
+          nz: h.normal.z
+        });
+      }
+    }
     return buildTreeMushroomInstance(id, seed, spots);
   },
 

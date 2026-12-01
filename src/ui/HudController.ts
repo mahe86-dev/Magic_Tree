@@ -1,13 +1,16 @@
 import type {
   AppStateSnapshot,
+  AuroraPaletteId,
   BaukastenFilterCategory,
   EditTab,
   SkyBodyType,
+  SkyCategory,
   SkyMood,
   SkyTool,
   TreeBrushMode,
   WeatherType
 } from '../core/AppState';
+import { AURORA_PALETTE_LIST } from '../environment/AuroraSystem';
 import type { ObjectRegistry } from '../objects/ObjectRegistry';
 import { SPECIES_CONFIGS, SPECIES_LIST } from '../tree/species';
 import type { TreeSpeciesId } from '../tree/types';
@@ -26,13 +29,16 @@ export interface HudActions {
   onSetEditAngle: (angleDeg: number) => void;
   onUndoObject: () => void;
   onClearObjectsInActiveCategory: () => void;
+  onSelectSkyCategory: (category: SkyCategory) => void;
   onSelectSkyTool: (tool: SkyTool) => void;
   onSelectSkyBody: (body: SkyBodyType) => void;
   onSelectSkyMood: (mood: SkyMood) => void;
   onSelectWeather: (weather: WeatherType) => void;
+  onSelectAuroraPalette: (palette: AuroraPaletteId) => void;
   onClearClouds: () => void;
   onClearMist: () => void;
   onClearRainbows: () => void;
+  onClearAuroras: () => void;
   onSetWindStrength: (value: number) => void;
   onQuickToggleDayNight: () => void;
   onTakeScreenshot: () => void;
@@ -51,6 +57,14 @@ const WEATHER_OPTIONS: Array<{ id: WeatherType; label: string; icon: string }> =
   { id: 'none', label: 'Klar', icon: '✨' },
   { id: 'rain', label: 'Regen', icon: '🌧️' },
   { id: 'snow', label: 'Schnee', icon: '❄️' }
+];
+
+const SKY_CATEGORY_OPTIONS: Array<{ id: SkyCategory; label: string }> = [
+  { id: 'celestial', label: '☀️ Himmelskörper' },
+  { id: 'mood', label: '🌅 Tageszeit' },
+  { id: 'weather', label: '🌧️ Wetter' },
+  { id: 'clouds', label: '☁️ Bewölkung' },
+  { id: 'effects', label: '🌈 Effekte' }
 ];
 
 const CATEGORY_OPTIONS: Array<{
@@ -75,10 +89,12 @@ export class HudController {
   private readonly fileInput: HTMLInputElement;
   private toastTimer: number | null = null;
 
-  // Persistente Dock-Position & Einklapp-Zustand über Re-Renders hinweg
+  // Persistente Dock-Position & Einklapp-Zustände über Re-Renders hinweg
   private dockOffsetX = 0;
   private dockOffsetY = 0;
   private dockCollapsed = false;
+  // 3D-Ansicht: auf schmalen Mobilbildschirmen standardmäßig eingeklappt für maximale Sicht!
+  private viewMenuExpanded = typeof window !== 'undefined' ? window.innerWidth >= 820 : true;
   private lastState: AppStateSnapshot | null = null;
 
   constructor(
@@ -173,6 +189,7 @@ export class HudController {
 
   private renderViewMode(state: AppStateSnapshot): void {
     const speciesCfg = SPECIES_CONFIGS[state.species];
+    const isNarrow = window.innerWidth < 820;
 
     const topBar = document.createElement('div');
     topBar.className = 'hud-top-bar';
@@ -185,45 +202,131 @@ export class HudController {
     `;
     topBar.appendChild(brand);
 
-    const actionsPanel = document.createElement('div');
-    actionsPanel.className = 'glass-panel quick-actions';
+    const menuWrap = document.createElement('div');
+    menuWrap.className = 'view-menu-wrap';
 
-    const windWrap = document.createElement('label');
-    windWrap.className = 'wind-inline';
-    windWrap.title = 'Windstärke anpassen';
-    windWrap.innerHTML = `<span>🍃</span>`;
-    const windSlider = document.createElement('input');
-    windSlider.type = 'range';
-    windSlider.min = '0';
-    windSlider.max = '1.4';
-    windSlider.step = '0.05';
-    windSlider.value = String(state.windStrength);
-    windSlider.setAttribute('aria-label', 'Windstärke');
-    windSlider.addEventListener('input', () => {
-      this.actions.onSetWindStrength(Number(windSlider.value));
-    });
-    windWrap.appendChild(windSlider);
-    actionsPanel.appendChild(windWrap);
+    if (!isNarrow && this.viewMenuExpanded) {
+      // Desktop ausgeklappt: kompakte Einzelzeile mit Einklapp-Button
+      const actionsPanel = document.createElement('div');
+      actionsPanel.className = 'glass-panel quick-actions';
 
-    actionsPanel.appendChild(
-      this.createBtn(
-        state.sky.body === 'moon' ? '☀️' : '🌙',
-        'icon-only',
-        () => this.actions.onQuickToggleDayNight(),
-        state.sky.body === 'moon' ? 'Auf Sonne / Tag umschalten' : 'Auf Mond / Nacht umschalten'
-      )
-    );
-    actionsPanel.appendChild(
-      this.createBtn('📸', 'icon-only', () => this.actions.onTakeScreenshot(), 'PNG-Screenshot speichern')
-    );
-    actionsPanel.appendChild(
-      this.createBtn('💾 Export', '', () => this.actions.onExportJson(), 'Szene als JSON-Datei speichern')
-    );
-    actionsPanel.appendChild(
-      this.createBtn('📂 Laden', '', () => this.fileInput.click(), 'Exportierte JSON-Szene wieder laden')
-    );
+      const windWrap = document.createElement('label');
+      windWrap.className = 'wind-inline';
+      windWrap.title = 'Windstärke anpassen';
+      windWrap.innerHTML = `<span>🍃</span>`;
+      const windSlider = document.createElement('input');
+      windSlider.type = 'range';
+      windSlider.min = '0';
+      windSlider.max = '1.4';
+      windSlider.step = '0.05';
+      windSlider.value = String(state.windStrength);
+      windSlider.setAttribute('aria-label', 'Windstärke');
+      windSlider.addEventListener('input', () => {
+        this.actions.onSetWindStrength(Number(windSlider.value));
+      });
+      windWrap.appendChild(windSlider);
+      actionsPanel.appendChild(windWrap);
 
-    topBar.appendChild(actionsPanel);
+      actionsPanel.appendChild(
+        this.createBtn(
+          state.sky.body === 'moon' ? '☀️' : '🌙',
+          'icon-only',
+          () => this.actions.onQuickToggleDayNight(),
+          state.sky.body === 'moon' ? 'Auf Sonne / Tag umschalten' : 'Auf Mond / Nacht umschalten'
+        )
+      );
+      actionsPanel.appendChild(
+        this.createBtn('📸', 'icon-only', () => this.actions.onTakeScreenshot(), 'PNG-Screenshot speichern')
+      );
+      actionsPanel.appendChild(
+        this.createBtn('💾 Export', '', () => this.actions.onExportJson(), 'Szene als JSON-Datei speichern')
+      );
+      actionsPanel.appendChild(
+        this.createBtn('📂 Laden', '', () => this.fileInput.click(), 'Exportierte JSON-Szene wieder laden')
+      );
+      actionsPanel.appendChild(
+        this.createBtn(
+          '✕',
+          'icon-only',
+          () => {
+            this.viewMenuExpanded = false;
+            if (this.lastState) this.render(this.lastState);
+          },
+          'Menü minimieren'
+        )
+      );
+      menuWrap.appendChild(actionsPanel);
+    } else {
+      // Kompakt (Mobil oder minimiert): bleibt IMMER einzeilig!
+      const compactBar = document.createElement('div');
+      compactBar.className = 'glass-panel view-menu-compact';
+
+      compactBar.appendChild(
+        this.createBtn(
+          state.sky.body === 'moon' ? '☀️' : '🌙',
+          'icon-only',
+          () => this.actions.onQuickToggleDayNight(),
+          state.sky.body === 'moon' ? 'Auf Sonne / Tag umschalten' : 'Auf Mond / Nacht umschalten'
+        )
+      );
+      compactBar.appendChild(
+        this.createBtn(
+          this.viewMenuExpanded ? '✕' : '⚙️',
+          this.viewMenuExpanded ? 'icon-only active' : 'icon-only',
+          () => {
+            this.viewMenuExpanded = !this.viewMenuExpanded;
+            if (this.lastState) this.render(this.lastState);
+          },
+          this.viewMenuExpanded ? 'Menü schließen' : 'Menü öffnen (Wind, Foto, Export/Laden)'
+        )
+      );
+      menuWrap.appendChild(compactBar);
+
+      // Auf dem Handy öffnet sich ein sauberes Dropdown-Panel statt 2 Zeilen oben
+      if (isNarrow && this.viewMenuExpanded) {
+        const dropdown = document.createElement('div');
+        dropdown.className = 'glass-panel view-menu-dropdown';
+
+        const windWrap = document.createElement('label');
+        windWrap.className = 'wind-inline';
+        windWrap.innerHTML = `<span>🍃 Wind</span>`;
+        const windSlider = document.createElement('input');
+        windSlider.type = 'range';
+        windSlider.min = '0';
+        windSlider.max = '1.4';
+        windSlider.step = '0.05';
+        windSlider.value = String(state.windStrength);
+        windSlider.setAttribute('aria-label', 'Windstärke');
+        windSlider.addEventListener('input', () => {
+          this.actions.onSetWindStrength(Number(windSlider.value));
+        });
+        windWrap.appendChild(windSlider);
+        dropdown.appendChild(windWrap);
+
+        const grid = document.createElement('div');
+        grid.className = 'view-menu-btn-grid';
+        grid.appendChild(
+          this.createBtn('📸 Foto', '', () => this.actions.onTakeScreenshot(), 'PNG-Screenshot speichern')
+        );
+        grid.appendChild(
+          this.createBtn(
+            state.sky.body === 'moon' ? '☀️ Tag' : '🌙 Nacht',
+            '',
+            () => this.actions.onQuickToggleDayNight()
+          )
+        );
+        grid.appendChild(
+          this.createBtn('💾 Export', '', () => this.actions.onExportJson(), 'Szene als JSON speichern')
+        );
+        grid.appendChild(
+          this.createBtn('📂 Laden', '', () => this.fileInput.click(), 'JSON-Szene laden')
+        );
+        dropdown.appendChild(grid);
+        menuWrap.appendChild(dropdown);
+      }
+    }
+
+    topBar.appendChild(menuWrap);
     this.root.appendChild(topBar);
 
     const bottomBar = document.createElement('div');
@@ -552,101 +655,125 @@ export class HudController {
   }
 
   private populateSkyDock(dock: HTMLElement, state: AppStateSnapshot): void {
-    const row1 = document.createElement('div');
-    row1.className = 'dock-scroll-row';
+    // Zeile 1: Klare 5 Himmel-Kategorien (analog zum Baukasten)
+    const catRow = document.createElement('div');
+    catRow.className = 'category-tabs';
+    for (const cat of SKY_CATEGORY_OPTIONS) {
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = `category-pill${state.skyCategory === cat.id ? ' active' : ''}`;
+      pill.textContent = cat.label;
+      pill.addEventListener('click', () => this.actions.onSelectSkyCategory(cat.id));
+      catRow.appendChild(pill);
+    }
+    dock.appendChild(catRow);
 
-    row1.appendChild(
-      this.createBtn(
-        state.sky.body === 'moon' ? '🌙 Mond setzen' : '☀️ Sonne setzen',
-        state.skyTool === 'celestial' ? 'active' : '',
-        () => this.actions.onSelectSkyTool('celestial')
-      )
-    );
-    row1.appendChild(
-      this.createBtn(
-        '☁️ Wolken malen',
-        state.skyTool === 'clouds' ? 'active' : '',
-        () => this.actions.onSelectSkyTool('clouds')
-      )
-    );
-    row1.appendChild(
-      this.createBtn(
-        '🌫️ Nebelschwaden',
-        state.skyTool === 'mist' ? 'active' : '',
-        () => this.actions.onSelectSkyTool('mist'),
-        'Transparente, sanft schwebende Nebelschwaden malen'
-      )
-    );
-    row1.appendChild(
-      this.createBtn(
-        '🌈 Regenbogen',
-        state.skyTool === 'rainbow' ? 'active' : '',
-        () => this.actions.onSelectSkyTool('rainbow'),
-        'Von links nach rechts über den Himmel ziehen, um einen Regenbogen zu spannen'
-      )
-    );
-    row1.appendChild(
-      this.createBtn('🌙 Mond', state.sky.body === 'moon' ? 'active' : '', () =>
-        this.actions.onSelectSkyBody('moon')
-      )
-    );
-    row1.appendChild(
-      this.createBtn('☀️ Sonne', state.sky.body === 'sun' ? 'active' : '', () =>
-        this.actions.onSelectSkyBody('sun')
-      )
-    );
-    dock.appendChild(row1);
+    // Zeile 2: Werkzeuge & Optionen der gewählten Kategorie
+    const contentRow = document.createElement('div');
+    contentRow.className = 'dock-controls-row';
 
-    const row2 = document.createElement('div');
-    row2.className = 'dock-controls-row';
+    const mainGroup = document.createElement('div');
+    mainGroup.className = 'dock-scroll-row';
 
-    const moods = document.createElement('div');
-    moods.className = 'dock-group';
-    for (const m of MOOD_OPTIONS) {
-      moods.appendChild(
+    if (state.skyCategory === 'celestial') {
+      mainGroup.appendChild(
+        this.createBtn('🌙 Mond', state.sky.body === 'moon' ? 'active' : '', () => {
+          this.actions.onSelectSkyBody('moon');
+          this.actions.onSelectSkyTool('celestial');
+        })
+      );
+      mainGroup.appendChild(
+        this.createBtn('☀️ Sonne', state.sky.body === 'sun' ? 'active' : '', () => {
+          this.actions.onSelectSkyBody('sun');
+          this.actions.onSelectSkyTool('celestial');
+        })
+      );
+      mainGroup.appendChild(
         this.createBtn(
-          `${m.icon} ${m.label}`,
-          state.sky.mood === m.id ? 'active' : '',
-          () => this.actions.onSelectSkyMood(m.id)
+          '📍 Am Himmel setzen',
+          state.skyTool === 'celestial' ? 'active' : '',
+          () => this.actions.onSelectSkyTool('celestial')
+        )
+      );
+    } else if (state.skyCategory === 'mood') {
+      for (const m of MOOD_OPTIONS) {
+        mainGroup.appendChild(
+          this.createBtn(
+            `${m.icon} ${m.label}`,
+            state.sky.mood === m.id ? 'active' : '',
+            () => this.actions.onSelectSkyMood(m.id)
+          )
+        );
+      }
+    } else if (state.skyCategory === 'weather') {
+      for (const w of WEATHER_OPTIONS) {
+        mainGroup.appendChild(
+          this.createBtn(
+            `${w.icon} ${w.label}`,
+            state.sky.weather === w.id ? 'active' : '',
+            () => this.actions.onSelectWeather(w.id)
+          )
+        );
+      }
+    } else if (state.skyCategory === 'clouds') {
+      mainGroup.appendChild(
+        this.createBtn(
+          '☁️ Wolken malen',
+          state.skyTool === 'clouds' ? 'active' : '',
+          () => this.actions.onSelectSkyTool('clouds')
+        )
+      );
+      mainGroup.appendChild(
+        this.createBtn(
+          '🌫️ Nebelschwaden',
+          state.skyTool === 'mist' ? 'active' : '',
+          () => this.actions.onSelectSkyTool('mist'),
+          'Transparente, sanft schwebende Nebelschwaden malen'
+        )
+      );
+      mainGroup.appendChild(
+        this.createBtn('🧹 Wolken', 'danger', () => this.actions.onClearClouds(), 'Alle Wolken löschen')
+      );
+      mainGroup.appendChild(
+        this.createBtn('🧹 Nebel', 'danger', () => this.actions.onClearMist(), 'Alle Nebelschwaden löschen')
+      );
+    } else {
+      // Effekte: Regenbogen & Nordlichter
+      mainGroup.appendChild(
+        this.createBtn(
+          '🌈 Regenbogen',
+          state.skyTool === 'rainbow' ? 'active' : '',
+          () => this.actions.onSelectSkyTool('rainbow'),
+          'Einen Bogen über den Himmel ziehen'
+        )
+      );
+      mainGroup.appendChild(
+        this.createBtn(
+          '🌌 Nordlicht',
+          state.skyTool === 'aurora' ? 'active' : '',
+          () => this.actions.onSelectSkyTool('aurora'),
+          'Geschwungene Lichtvorhänge über den Himmel malen'
+        )
+      );
+      mainGroup.appendChild(
+        this.createBtn(
+          '🧹 Regenbogen',
+          'danger',
+          () => this.actions.onClearRainbows(),
+          'Alle Regenbögen löschen'
+        )
+      );
+      mainGroup.appendChild(
+        this.createBtn(
+          '🧹 Nordlicht',
+          'danger',
+          () => this.actions.onClearAuroras(),
+          'Alle Nordlichter löschen'
         )
       );
     }
-    row2.appendChild(moods);
 
-    const weatherGroup = document.createElement('div');
-    weatherGroup.className = 'dock-group';
-    for (const w of WEATHER_OPTIONS) {
-      weatherGroup.appendChild(
-        this.createBtn(
-          `${w.icon} ${w.label}`,
-          state.sky.weather === w.id ? 'active' : '',
-          () => this.actions.onSelectWeather(w.id)
-        )
-      );
-    }
-    row2.appendChild(weatherGroup);
-    dock.appendChild(row2);
-
-    const row3 = document.createElement('div');
-    row3.className = 'dock-controls-row';
-
-    const clears = document.createElement('div');
-    clears.className = 'dock-group';
-    clears.appendChild(
-      this.createBtn('🧹 Wolken', 'danger', () => this.actions.onClearClouds(), 'Alle Wolken löschen')
-    );
-    clears.appendChild(
-      this.createBtn('🧹 Nebel', 'danger', () => this.actions.onClearMist(), 'Alle Nebelschwaden löschen')
-    );
-    clears.appendChild(
-      this.createBtn(
-        '🧹 Regenbogen',
-        'danger',
-        () => this.actions.onClearRainbows(),
-        'Alle Regenbögen löschen'
-      )
-    );
-    row3.appendChild(clears);
+    contentRow.appendChild(mainGroup);
 
     const rot = document.createElement('div');
     rot.className = 'dock-group';
@@ -656,9 +783,25 @@ export class HudController {
     rot.appendChild(
       this.createBtn('+90° ↻', '', () => this.actions.onSetEditAngle(state.editAngleDeg + 90))
     );
-    row3.appendChild(rot);
+    contentRow.appendChild(rot);
+    dock.appendChild(contentRow);
 
-    dock.appendChild(row3);
+    // Extra Farbpaletten-Zeile bei Effekte -> Nordlicht
+    if (state.skyCategory === 'effects' && state.skyTool === 'aurora') {
+      const palRow = document.createElement('div');
+      palRow.className = 'dock-scroll-row';
+      for (const pal of AURORA_PALETTE_LIST) {
+        palRow.appendChild(
+          this.createBtn(
+            `${pal.icon} ${pal.label}`,
+            state.auroraPalette === pal.id ? 'active' : '',
+            () => this.actions.onSelectAuroraPalette(pal.id),
+            `Nordlicht-Farbgebung: ${pal.label}`
+          )
+        );
+      }
+      dock.appendChild(palRow);
+    }
   }
 
   private getActiveHint(state: AppStateSnapshot): string {
@@ -674,11 +817,20 @@ export class HudController {
       const plugin = this.registry.get(state.activeObjectTool);
       return plugin ? `${plugin.icon} ${plugin.hint}` : 'Wähle ein Element aus dem Baukasten.';
     }
+    if (state.skyCategory === 'mood') {
+      return 'Wähle die Tageszeit und Lichtstimmung für deine Märchen-Szene.';
+    }
+    if (state.skyCategory === 'weather') {
+      return 'Aktiviere Regen oder Schnee (bei Schnee überzieht sich die Landschaft sanft mit Weiß).';
+    }
     if (state.skyTool === 'mist') {
       return 'Male lockere Striche in der Luft oder am Horizont für sanfte, transparente Nebelschwaden.';
     }
     if (state.skyTool === 'rainbow') {
       return 'Ziehe einen Bogen oder eine Linie über den Himmel, um einen leuchtenden Regenbogen zu spannen.';
+    }
+    if (state.skyTool === 'aurora') {
+      return 'Wähle eine Farbgebung und male geschwungene Bahnen für tanzende Nordlicht-Vorhänge am Himmel.';
     }
     return state.skyTool === 'celestial'
       ? 'Tippe oder ziehe an eine Stelle am Himmel, um Sonne/Mond und das 3D-Licht direkt zu verschieben.'

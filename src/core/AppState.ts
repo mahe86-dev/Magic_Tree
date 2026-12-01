@@ -5,7 +5,9 @@ export type EditTab = 'tree' | 'objects' | 'sky';
 export type TreeBrushMode = 'canopy' | 'trunk';
 export type SkyBodyType = 'moon' | 'sun';
 export type SkyMood = 'moonlit' | 'twilight' | 'dawn' | 'day';
-export type SkyTool = 'celestial' | 'clouds' | 'mist' | 'rainbow';
+export type SkyTool = 'celestial' | 'clouds' | 'mist' | 'rainbow' | 'aurora';
+export type SkyCategory = 'celestial' | 'mood' | 'weather' | 'clouds' | 'effects';
+export type AuroraPaletteId = 'emerald' | 'violet' | 'ice' | 'rose';
 export type WeatherType = 'none' | 'rain' | 'snow';
 export type BaukastenFilterCategory = 'all' | 'animals' | 'mushrooms' | 'plants' | 'magic';
 
@@ -29,6 +31,13 @@ export interface RainbowData {
   peakElevation: number;
 }
 
+export interface AuroraStrokeData {
+  id: string;
+  points: Array<{ azimuth: number; elevation: number }>;
+  palette: AuroraPaletteId;
+  seed: number;
+}
+
 export interface SkyStateData {
   body: SkyBodyType;
   mood: SkyMood;
@@ -37,6 +46,7 @@ export interface SkyStateData {
   clouds: CloudStrokeData[];
   mist: MistStrokeData[];
   rainbows: RainbowData[];
+  auroras: AuroraStrokeData[];
   weather: WeatherType;
 }
 
@@ -66,7 +76,9 @@ export interface AppStateSnapshot {
   objectCategory: BaukastenFilterCategory;
   activeObjectTool: string; // pluginId or 'erase'
   editAngleDeg: number; // 0..360
+  skyCategory: SkyCategory;
   skyTool: SkyTool;
+  auroraPalette: AuroraPaletteId;
   sky: SkyStateData;
   windStrength: number;
   objectCount: number;
@@ -89,7 +101,9 @@ export class AppState {
   public objectCategory: BaukastenFilterCategory = 'all';
   public activeObjectTool = 'liana';
   public editAngleDeg = 0;
+  public skyCategory: SkyCategory = 'celestial';
   public skyTool: SkyTool = 'celestial';
+  public auroraPalette: AuroraPaletteId = 'emerald';
   public windStrength = 0.55;
   public objectCount = 0;
   public activeCategoryCount = 0;
@@ -103,6 +117,7 @@ export class AppState {
     clouds: [],
     mist: [],
     rainbows: [],
+    auroras: [],
     weather: 'none'
   };
 
@@ -116,12 +131,15 @@ export class AppState {
       objectCategory: this.objectCategory,
       activeObjectTool: this.activeObjectTool,
       editAngleDeg: this.editAngleDeg,
+      skyCategory: this.skyCategory,
       skyTool: this.skyTool,
+      auroraPalette: this.auroraPalette,
       sky: {
         ...this.sky,
         clouds: this.sky.clouds.map((c) => ({ ...c, points: [...c.points] })),
         mist: this.sky.mist.map((m) => ({ ...m, points: [...m.points] })),
-        rainbows: this.sky.rainbows.map((r) => ({ ...r }))
+        rainbows: this.sky.rainbows.map((r) => ({ ...r })),
+        auroras: this.sky.auroras.map((a) => ({ ...a, points: [...a.points] }))
       },
       windStrength: this.windStrength,
       objectCount: this.objectCount,
@@ -179,8 +197,18 @@ export class AppState {
     this.emit();
   }
 
+  public setSkyCategory(cat: SkyCategory): void {
+    this.skyCategory = cat;
+    this.emit();
+  }
+
   public setSkyTool(tool: SkyTool): void {
     this.skyTool = tool;
+    this.emit();
+  }
+
+  public setAuroraPalette(palette: AuroraPaletteId): void {
+    this.auroraPalette = palette;
     this.emit();
   }
 

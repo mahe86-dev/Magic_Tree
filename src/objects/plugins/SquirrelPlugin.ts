@@ -172,16 +172,23 @@ function buildSquirrelInstance(
     tailPivot.add(puff);
   }
 
-  // Verhalten: Knabbern, Schwanz-Wippen, Umschauen & flitzendes Ast-Hüpfen!
-  let mode: 'perched' | 'scampering' = 'perched';
+  // Verhalten: Knabbern, Schwanz-Wippen, Umschauen, Äste entlanglaufen UND von Ast zu Ast hüpfen!
+  let mode: 'perched' | 'running' | 'scampering' = 'perched';
   let currentPerch: PerchPoint | null = null;
   let targetPerch: PerchPoint | null = null;
-  let restTimer = randRange(rng, 2.2, 5.4);
-  let lookTimer = randRange(rng, 1.0, 2.8);
+  let currentSegmentId: number | null = null;
+  let restTimer = randRange(rng, 2.0, 4.8);
+  let lookTimer = randRange(rng, 1.0, 2.6);
   let targetHeadYaw = 0;
   let targetHeadPitch = 0;
   let isNibbling = false;
 
+  // Laufpfad entlang verbundener 3D-Astsegmente
+  let runCurve: THREE.CatmullRomCurve3 | null = null;
+  let runT = 0;
+  let runDuration = 1.2;
+
+  // Sprungbahn zwischen Ästen
   const jumpStart = new THREE.Vector3();
   const jumpCtrl = new THREE.Vector3();
   const jumpEnd = new THREE.Vector3();
@@ -205,12 +212,81 @@ function buildSquirrelInstance(
     }
     if (!best) best = skeleton.perchPoints[Math.floor(rng() * skeleton.perchPoints.length)];
     currentPerch = best;
+    currentSegmentId = best.segmentId;
     best.occupiedBy = id;
     root.position.copy(best.position);
     mode = 'perched';
   };
 
   acquireInitialPerch(ctx.getSkeleton());
+
+  /**
+   * Baut einen zusammenhängenden 3D-Laufpfad über 2–4 verbundene Astsegmente auf der Rindenoberseite.
+   */
+  const startRunningAlongBranches = (skeleton: TreeSkeleton | null): boolean => {
+    if (!skeleton || skeleton.segments.length < 3) return false;
+
+    const walkable = skeleton.segments.filter((s) => !s.isTrunk && s.end.y > 1.3);
+    if (walkable.length < 2) return false;
+
+    // Startsegment nahe der aktuellen Position finden
+    let curSeg =
+      walkable.find((s) => s.id === currentSegmentId) ??
+      walkable.reduce((best, s) => {
+        const dBest = best.start.clone().lerp(best.end, 0.5).distanceToSquared(root.position);
+        const dCur = s.start.clone().lerp(s.end, 0.5).distanceToSquared(root.position);
+        return dCur < dBest ? s : best;
+      }, walkable[0]);
+
+    const visited = new Set<number>([curSeg.id]);
+    const waypoints: THREE.Vector3[] = [root.position.clone()];
+
+    // Richtung auf dem ersten Segment wählen (zum weiter entfernten Ende laufen)
+    const dStart = root.position.distanceToSquared(curSeg.start);
+    const dEnd = root.position.distanceToSquared(curSeg.end);
+    let curJoint = dEnd >= dStart ? curSeg.end : curSeg.start;
+    let curRadius = dEnd >= dStart ? curSeg.radiusEnd : curSeg.radiusStart;
+    waypoints.push(curJoint.clone().add(new THREE.Vector3(0, curRadius * 0.96, 0)));
+
+    const maxHops = 2 + Math.floor(rng() * 3); // 2 bis 4 Astsegmente am Stück flitzen
+    for (let step = 0; step < maxHops; step++) {
+      const neighbors: Array<{ seg: (typeof walkable)[number]; nextJoint: THREE.Vector3; nextR: number }> = [];
+      for (const cand of walkable) {
+        if (visited.has(cand.id)) continue;
+        if (cand.start.distanceToSquared(curJoint) < 0.08) {
+          neighbors.push({ seg: cand, nextJoint: cand.end, nextR: cand.radiusEnd });
+        } else if (cand.end.distanceToSquared(curJoint) < 0.08) {
+          neighbors.push({ seg: cand, nextJoint: cand.start, nextR: cand.radiusStart });
+        }
+      }
+      if (neighbors.length === 0) break;
+
+      const pick = neighbors[Math.floor(rng() * neighbors.length)];
+      visited.add(pick.seg.id);
+      curSeg = pick.seg;
+      curJoint = pick.nextJoint;
+      curRadius = pick.nextR;
+      waypoints.push(curJoint.clone().add(new THREE.Vector3(0, curRadius * 0.96, 0)));
+    }
+
+    if (waypoints.length < 2) return false;
+    const curve = new THREE.CatmullRomCurve3(waypoints);
+    const totalLen = curve.getLength();
+    if (totalLen < 0.45) return false;
+
+    if (currentPerch && currentPerch.occupiedBy === id) {
+      currentPerch.occupiedBy = null;
+    }
+    currentPerch = null;
+    targetPerch = null;
+    currentSegmentId = curSeg.id;
+
+    runCurve = curve;
+    runT = 0;
+    runDuration = THREE.MathUtils.clamp(totalLen / 2.25, 0.55, 2.6);
+    mode = 'running';
+    return true;
+  };
 
   const scamperToNearbyBranch = (skeleton: TreeSkeleton | null) => {
     if (!skeleton || skeleton.perchPoints.length < 2) return;
@@ -227,6 +303,7 @@ function buildSquirrelInstance(
     if (currentPerch && currentPerch.occupiedBy === id) currentPerch.occupiedBy = null;
     chosen.occupiedBy = id;
     targetPerch = chosen;
+    currentSegmentId = chosen.segmentId;
 
     jumpStart.copy(root.position);
     jumpEnd.copy(chosen.position);
@@ -250,6 +327,7 @@ function buildSquirrelInstance(
     update(dt: number, elapsed: number, sceneCtx: ObjectSceneContext) {
       if (mode === 'perched') {
         visual.rotation.x = THREE.MathUtils.lerp(visual.rotation.x, 0, 10 * dt);
+        visual.position.y = THREE.MathUtils.lerp(visual.position.y, 0, 12 * dt);
 
         // Charakteristisches zuckendes Schwanz-Wippen
         const flick =
@@ -278,11 +356,45 @@ function buildSquirrelInstance(
 
         restTimer -= dt;
         if (restTimer <= 0) {
-          restTimer = randRange(rng, 2.5, 6.0);
-          scamperToNearbyBranch(sceneCtx.getSkeleton());
+          restTimer = randRange(rng, 2.2, 5.2);
+          const skel = sceneCtx.getSkeleton();
+          // In ~60 % der Fälle flitzt das Eichhörnchen direkt die Äste entlang, sonst hüpft es zum Nachbarast!
+          const didRun = rng() < 0.62 ? startRunningAlongBranches(skel) : false;
+          if (!didRun) {
+            scamperToNearbyBranch(skel);
+          }
         }
+      } else if (mode === 'running' && runCurve) {
+        // Schnelles, flitziges Trippeln direkt auf den 3D-Ästen entlang!
+        prevPos.copy(root.position);
+        runT += dt / runDuration;
+
+        if (runT >= 1) {
+          root.position.copy(runCurve.getPoint(1));
+          visual.position.y = 0;
+          runCurve = null;
+          mode = 'perched';
+          restTimer = randRange(rng, 1.8, 4.6);
+          return;
+        }
+
+        const smoothU = runT * runT * (3 - 2 * runT);
+        root.position.copy(runCurve.getPoint(smoothU));
+
+        lookTarget.copy(root.position).sub(prevPos);
+        if (lookTarget.lengthSq() > 1e-6) {
+          lookTarget.add(root.position);
+          root.lookAt(lookTarget);
+        }
+
+        // Flinker Galopp-Trippelschritt + waagerecht ausgestreckter Balance-Schwanz
+        visual.rotation.x = 0.32;
+        visual.position.y = Math.abs(Math.sin(elapsed * 22 + tailPhase)) * 0.055;
+        tailPivot.rotation.x = -0.68 + Math.sin(elapsed * 22 + tailPhase) * 0.12;
+        tailPivot.rotation.z = Math.cos(elapsed * 11 + tailPhase) * 0.08;
+        headGroup.rotation.set(-0.18, 0, 0);
       } else {
-        // Flinker Sprung / Flitzen zum Nachbarast
+        // Flinker Sprung / Hüpfen zum Nachbarast
         prevPos.copy(root.position);
         jumpT += dt / jumpDuration;
         if (jumpT >= 1) {
@@ -291,7 +403,7 @@ function buildSquirrelInstance(
           currentPerch = targetPerch;
           targetPerch = null;
           mode = 'perched';
-          restTimer = randRange(rng, 2.4, 5.8);
+          restTimer = randRange(rng, 2.2, 5.2);
           return;
         }
 
@@ -303,7 +415,6 @@ function buildSquirrelInstance(
           inv * inv * jumpStart.z + 2 * inv * u * jumpCtrl.z + u * u * jumpEnd.z
         );
 
-        // In Sprungrichtung blicken, nach vorn strecken & Schwanz als Balance nach hinten
         lookTarget.copy(root.position).sub(prevPos);
         if (lookTarget.lengthSq() > 1e-6) {
           lookTarget.add(root.position);
@@ -317,6 +428,8 @@ function buildSquirrelInstance(
     onTreeChanged(skeleton: TreeSkeleton) {
       currentPerch = null;
       targetPerch = null;
+      runCurve = null;
+      currentSegmentId = null;
       acquireInitialPerch(skeleton);
     },
     dispose() {

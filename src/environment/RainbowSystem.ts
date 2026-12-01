@@ -34,7 +34,7 @@ export class RainbowSystem {
   public setNightMode(isNight: boolean): void {
     this.isNight = isNight;
     for (const e of this.entries) {
-      e.mat.uniforms.uOpacity.value = isNight ? 0.42 : 0.62;
+      e.mat.uniforms.uOpacity.value = isNight ? 0.54 : 0.74;
     }
   }
 
@@ -140,7 +140,7 @@ export class RainbowSystem {
       blending: THREE.AdditiveBlending,
       fog: false,
       uniforms: {
-        uOpacity: { value: this.isNight ? 0.42 : 0.62 },
+        uOpacity: { value: this.isNight ? 0.54 : 0.74 },
         uTime: { value: 0 }
       },
       vertexShader: /* glsl */ `
@@ -175,11 +175,11 @@ export class RainbowSystem {
 
         void main() {
           // Weiches Ausblenden an Innen-/Außenrand des Bandes
-          float bandMask = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.78, vUv.y);
-          // Weiches Ausblenden an beiden Fußpunkten des Regenbogens
-          float endMask = smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+          float bandMask = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+          // Kräftige Farben bis weit hinunter – nur ganz am Fußpunkt sanft ausblenden
+          float endMask = smoothstep(0.0, 0.055, vUv.x) * smoothstep(1.0, 0.945, vUv.x);
           // Sanfter märchenhafter Schimmer
-          float shimmer = 0.92 + 0.08 * sin(uTime * 0.9 + vUv.x * 8.0);
+          float shimmer = 0.93 + 0.07 * sin(uTime * 0.9 + vUv.x * 8.0);
 
           vec3 col = spectrum(clamp(vUv.y, 0.0, 1.0));
           float alpha = bandMask * endMask * uOpacity * shimmer;
