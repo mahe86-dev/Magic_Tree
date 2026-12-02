@@ -921,20 +921,28 @@ function buildFoliageMeshes(
     const perSeg =
       cfg.growthStyle === 'conifer'
         ? isTip
-          ? 2
-          : 1
+          ? 3
+          : 2
         : isTip
-          ? cfg.id === 'oak'
-            ? 2
-            : 2
+          ? 2
           : 1;
 
+    const segDir = seg.end.clone().sub(seg.start);
+    const segYaw = Math.atan2(segDir.x, segDir.z);
+
     for (let i = 0; i < perSeg; i++) {
-      const t = isTip ? randRange(rng, 0.72, 1.08) : randRange(rng, 0.55, 1.0);
+      const t =
+        cfg.growthStyle === 'conifer'
+          ? isTip
+            ? randRange(rng, 0.52, 1.04)
+            : randRange(rng, 0.35, 0.95)
+          : isTip
+            ? randRange(rng, 0.72, 1.08)
+            : randRange(rng, 0.55, 1.0);
       const pos = seg.start.clone().lerp(seg.end, Math.min(1, t));
-      const jitter = cfg.growthStyle === 'conifer' ? 0.18 : 0.28;
+      const jitter = cfg.growthStyle === 'conifer' ? 0.14 : 0.28;
       pos.x += randRange(rng, -jitter, jitter);
-      pos.y += randRange(rng, -jitter * 0.5, jitter * 0.65);
+      pos.y += randRange(rng, -jitter * 0.45, jitter * 0.55);
       pos.z += randRange(rng, -jitter, jitter);
 
       // Laub strikt nah an der 2D-Silhouette halten
@@ -945,7 +953,11 @@ function buildFoliageMeshes(
       const baseScale = randRange(rng, cfg.foliageScale[0], cfg.foliageScale[1]);
       const scale =
         cfg.growthStyle === 'conifer'
-          ? new THREE.Vector3(baseScale * 1.12, baseScale * 0.42, baseScale * 1.12)
+          ? new THREE.Vector3(
+              baseScale * randRange(rng, 1.15, 1.55),
+              baseScale * randRange(rng, 0.95, 1.35),
+              baseScale * randRange(rng, 1.25, 1.65)
+            )
           : new THREE.Vector3(
               baseScale * randRange(rng, 0.85, 1.15),
               baseScale * randRange(rng, 0.68, 0.96),
@@ -961,27 +973,44 @@ function buildFoliageMeshes(
       );
       baseCol.offsetHSL(randRange(rng, -0.02, 0.02), randRange(rng, -0.04, 0.05), (heightRatio - 0.45) * 0.12);
 
+      // Bei Kiefer/Tanne: Nadelbüschel sauber in Ast-Wuchsrichtung nach außen fächern!
+      const rot =
+        cfg.growthStyle === 'conifer'
+          ? new THREE.Euler(
+              randRange(rng, -0.18, 0.24),
+              segYaw + (i === 0 ? 0 : i === 1 ? 0.48 : -0.48) + randRange(rng, -0.22, 0.22),
+              randRange(rng, -0.16, 0.16)
+            )
+          : new THREE.Euler(
+              randRange(rng, 0, Math.PI),
+              randRange(rng, 0, Math.PI),
+              randRange(rng, 0, Math.PI)
+            );
+
       clusterTransforms.push({
         pos,
         scale,
-        rot: new THREE.Euler(randRange(rng, 0, Math.PI), randRange(rng, 0, Math.PI), randRange(rng, 0, Math.PI)),
+        rot,
         color: baseCol
       });
     }
   }
 
-  // Bei Kiefer auch ganz oben eine hübsche Nadel-Spitze setzen
+  // Bei Kiefer auch ganz oben eine markante, nadelige Baumspitze setzen
   if (cfg.growthStyle === 'conifer' && skeleton.nodes.length > 0) {
     let topNode = skeleton.nodes[0];
     for (const n of skeleton.nodes) {
       if (n.position.y > topNode.position.y) topNode = n;
     }
-    clusterTransforms.push({
-      pos: topNode.position.clone().add(new THREE.Vector3(0, 0.25, 0)),
-      scale: new THREE.Vector3(0.55, 0.85, 0.55),
-      rot: new THREE.Euler(0, 0, 0),
-      color: colorPalette[1].clone()
-    });
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2;
+      clusterTransforms.push({
+        pos: topNode.position.clone().add(new THREE.Vector3(0, 0.12, 0)),
+        scale: new THREE.Vector3(0.52, 0.72, 0.58),
+        rot: new THREE.Euler(-0.78, a, 0),
+        color: colorPalette[1].clone()
+      });
+    }
   }
 
   if (clusterTransforms.length > 0) {
@@ -1094,8 +1123,66 @@ function createOrganicLeafPuffGeometry(irregularity: number): THREE.BufferGeomet
   return geom;
 }
 
+/**
+ * Erzeugt ein markantes, nadeliges Low-Poly-Tannenzweig-Büschel aus 7 spitz zulaufenden,
+ * fächerförmig nach vorn (+Z) und leicht schräg nach außen strahlenden Nadel-Trieben.
+ */
 function createConiferTuftGeometry(): THREE.BufferGeometry {
-  const geom = new THREE.ConeGeometry(0.56, 0.72, 7, 1);
+  const positions: number[] = [];
+  const indices: number[] = [];
+  let vOff = 0;
+
+  // Hilfsfunktion: fügt eine spitz zulaufende, 4-seitige Nadel-Pyramide hinzu (Basis bei origin, Spitze bei tip)
+  const addSpike = (
+    origin: THREE.Vector3,
+    tip: THREE.Vector3,
+    baseRadius: number
+  ): void => {
+    const dir = tip.clone().sub(origin);
+    const len = dir.length();
+    if (len < 1e-4) return;
+    dir.divideScalar(len);
+
+    const ref = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const side = new THREE.Vector3().crossVectors(dir, ref).normalize();
+    const up = new THREE.Vector3().crossVectors(side, dir).normalize();
+
+    // 4 Basis-Ecken (leicht abgeflachte Raute für echte Zweig-Silhouette) + 1 Spitze
+    const b0 = origin.clone().addScaledVector(side, baseRadius);
+    const b1 = origin.clone().addScaledVector(up, baseRadius * 0.72);
+    const b2 = origin.clone().addScaledVector(side, -baseRadius);
+    const b3 = origin.clone().addScaledVector(up, -baseRadius * 0.72);
+    const baseCenter = origin.clone();
+
+    const pts = [b0, b1, b2, b3, tip, baseCenter];
+    for (const p of pts) positions.push(p.x, p.y, p.z);
+
+    // 4 Seitenflächen zur Spitze (sauber nach außen gerichtet: (tip-b0) x (b1-b0) zeigt nach außen)
+    indices.push(vOff + 0, vOff + 4, vOff + 1);
+    indices.push(vOff + 1, vOff + 4, vOff + 2);
+    indices.push(vOff + 2, vOff + 4, vOff + 3);
+    indices.push(vOff + 3, vOff + 4, vOff + 0);
+    // Geschlossener Boden (zeigt nach -dir)
+    indices.push(vOff + 0, vOff + 1, vOff + 5);
+    indices.push(vOff + 1, vOff + 2, vOff + 5);
+    indices.push(vOff + 2, vOff + 3, vOff + 5);
+    indices.push(vOff + 3, vOff + 0, vOff + 5);
+
+    vOff += pts.length;
+  };
+
+  // 7 fächerförmig angeordnete spitz-nadelige Zweigtriebe (Haupttrieb + Seiten- & Obertriebe)
+  addSpike(new THREE.Vector3(0, 0, -0.12), new THREE.Vector3(0, 0.04, 0.92), 0.14);
+  addSpike(new THREE.Vector3(0.02, 0, 0.05), new THREE.Vector3(0.46, -0.04, 0.72), 0.115);
+  addSpike(new THREE.Vector3(-0.02, 0, 0.05), new THREE.Vector3(-0.46, -0.04, 0.72), 0.115);
+  addSpike(new THREE.Vector3(0.03, 0, -0.06), new THREE.Vector3(0.62, -0.1, 0.36), 0.11);
+  addSpike(new THREE.Vector3(-0.03, 0, -0.06), new THREE.Vector3(-0.62, -0.1, 0.36), 0.11);
+  addSpike(new THREE.Vector3(0, 0.02, -0.02), new THREE.Vector3(0.24, 0.34, 0.56), 0.105);
+  addSpike(new THREE.Vector3(0, 0.02, -0.02), new THREE.Vector3(-0.24, 0.34, 0.56), 0.105);
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setIndex(indices);
   geom.computeVertexNormals();
   return geom;
 }
@@ -1200,7 +1287,9 @@ function buildContinuousBranchSnowBlanket(
 
   const arcSteps = 6; // Glatter Bogen über die Astoberseite (-66° .. +66°)
   const maxArc = 1.16;
-  const lengthRings = 4; // Start, 2 sanft gewellte Zwischenringe, Ende
+  // 6 Ringe entlang des Asts: Enden (0.0 & 1.0) tauchen weich geschlossen in die Rinde ab -> nie hohl!
+  const ringTs = [0.0, 0.12, 0.36, 0.64, 0.88, 1.0];
+  const lengthRings = ringTs.length;
   let vertexOffset = 0;
 
   for (const seg of skeleton.segments) {
@@ -1223,10 +1312,10 @@ function buildContinuousBranchSnowBlanket(
     upCrest.normalize();
     sideH.crossVectors(dir, upCrest).normalize();
 
-    // Großzügige Überlappung an beiden Segment-Enden, damit aufeinanderfolgende Äste
-    // zu einer einzigen durchgehenden Schneedecke verschmelzen
-    const overlapStart = seg.radiusStart * 0.36;
-    const overlapEnd = seg.radiusEnd * 0.36;
+    // Großzügige Überlappung an beiden Enden, damit die abgerundeten Abschlüsse an Biegungen
+    // nahtlos ineinander übergehen und nirgends eine offene Kante entsteht
+    const overlapStart = seg.radiusStart * 0.52;
+    const overlapEnd = seg.radiusEnd * 0.52;
     const pStart = seg.start.clone().addScaledVector(dir, -overlapStart);
     const pEnd = seg.end.clone().addScaledVector(dir, overlapEnd);
 
@@ -1235,7 +1324,8 @@ function buildContinuousBranchSnowBlanket(
     const ringStride = arcSteps + 1;
 
     for (let rIdx = 0; rIdx < lengthRings; rIdx++) {
-      const t = rIdx / (lengthRings - 1);
+      const t = ringTs[rIdx];
+      const isClosedCapRing = rIdx === 0 || rIdx === lengthRings - 1;
       const center = pStart.clone().lerp(pEnd, t);
       const localR = THREE.MathUtils.lerp(seg.radiusStart, seg.radiusEnd, t);
 
@@ -1255,16 +1345,20 @@ function buildContinuousBranchSnowBlanket(
           .addScaledVector(sideH, sinA)
           .normalize();
 
-        // Kissen-Profil: in der Scheitelmitte voll, an den Seitenrändern weich auf 0 in die Rinde abfallend
+        // Kissen-Profil: in der Scheitelmitte voll, an Seitenrändern & End-Kappen weich auf 0 in die Rinde abfallend
         const edgeFade = Math.pow(Math.max(0, Math.cos((u * 2 - 1) * Math.PI * 0.5)), 1.35);
-        const ridgeLift = maxThickness * edgeFade;
+        const ridgeLift = isClosedCapRing ? 0 : maxThickness * edgeFade;
 
-        // Basisposition leicht unter der Rindenoberfläche -> bei Schnee wächst die Decke nahtlos heraus
-        basePt.copy(center).addScaledVector(radial, localR * 0.96);
-        offsetVec
-          .copy(radial)
-          .multiplyScalar(localR * 0.045 + ridgeLift * 0.45)
-          .addScaledVector(worldUp, ridgeLift * 0.72);
+        // Basisposition leicht unter der Rindenoberfläche -> bei Schnee wächst die geschlossene Decke nahtlos heraus
+        basePt.copy(center).addScaledVector(radial, localR * (isClosedCapRing ? 0.92 : 0.96));
+        if (isClosedCapRing) {
+          offsetVec.set(0, 0, 0);
+        } else {
+          offsetVec
+            .copy(radial)
+            .multiplyScalar(localR * 0.045 + ridgeLift * 0.45)
+            .addScaledVector(worldUp, ridgeLift * 0.72);
+        }
 
         positions.push(basePt.x, basePt.y, basePt.z);
         snowOffsets.push(offsetVec.x, offsetVec.y, offsetVec.z);
