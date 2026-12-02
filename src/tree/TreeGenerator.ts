@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
+import { applyTopSnowShader, type SnowUniform } from '../environment/snowShader';
 import { createRng, randRange } from '../utils/rng';
 import { createBarkMaterial } from './BarkMaterial';
 import { buildVolumeFromSketch, type VolumeEnvelope } from './SketchToVolume';
@@ -37,7 +38,8 @@ export function generateTreeFromSketch(
   species: TreeSpeciesId,
   sketch: TreeSketchData,
   seed: number,
-  wind?: WindSystem
+  wind?: WindSystem,
+  snowUniform?: SnowUniform
 ): GeneratedTree {
   const cfg = SPECIES_CONFIGS[species];
   const rng = createRng(seed);
@@ -63,26 +65,52 @@ export function generateTreeFromSketch(
   group.name = `Tree_${species}`;
 
   const barkGeometry = buildBranchGeometry(skeleton.segments, skeleton.nodes);
-  const barkMaterial = createBarkMaterial(species);
+  const barkMaterial = createBarkMaterial(species, snowUniform);
   const barkMesh = new THREE.Mesh(barkGeometry, barkMaterial);
   barkMesh.castShadow = true;
   barkMesh.receiveShadow = true;
   barkMesh.name = 'TreeBark';
   group.add(barkMesh);
 
-  // 6. Prozedurales Laub (InstancedMesh + Wind-Shader)
+  // 6. Prozedurales Laub (InstancedMesh + Wind-Shader + oberseitiger Schneefilm)
   const foliageMaterials: THREE.MeshStandardMaterial[] = [];
-  const foliageMeshes = buildFoliageMeshes(skeleton, envelope, cfg, rng, wind, foliageMaterials);
+  const foliageMeshes = buildFoliageMeshes(
+    skeleton,
+    envelope,
+    cfg,
+    rng,
+    wind,
+    snowUniform,
+    foliageMaterials
+  );
   for (const m of foliageMeshes) {
     group.add(m);
   }
 
+  // 7. Durchgehende, flache 3D-Schneedecke über den Oberseiten der Hauptäste & Wurzelanläufe
+  const snowBlanket = buildContinuousBranchSnowBlanket(skeleton, rng, snowUniform);
+  if (snowBlanket) {
+    snowBlanket.visible = (snowUniform?.value ?? 0) > 0.02;
+    group.add(snowBlanket);
+  }
+
+  let xRayActive = false;
   const setFoliageXRay = (enabled: boolean): void => {
+    xRayActive = enabled;
     for (const mat of foliageMaterials) {
       mat.transparent = enabled;
       mat.opacity = enabled ? 0.2 : 1.0;
       mat.depthWrite = !enabled;
       mat.needsUpdate = true;
+    }
+    if (snowBlanket) {
+      snowBlanket.visible = !enabled && (snowUniform?.value ?? 0) > 0.02;
+    }
+  };
+
+  const updateSnowVisibility = (snowAmount: number): void => {
+    if (snowBlanket) {
+      snowBlanket.visible = !xRayActive && snowAmount > 0.02;
     }
   };
 
@@ -99,6 +127,10 @@ export function generateTreeFromSketch(
     for (const mat of foliageMaterials) {
       mat.dispose();
     }
+    if (snowBlanket) {
+      snowBlanket.geometry.dispose();
+      (snowBlanket.material as THREE.Material).dispose();
+    }
   };
 
   return {
@@ -107,6 +139,7 @@ export function generateTreeFromSketch(
     foliageMeshes,
     skeleton,
     setFoliageXRay,
+    updateSnowVisibility,
     dispose
   };
 }
@@ -845,6 +878,7 @@ function buildFoliageMeshes(
   cfg: SpeciesConfig,
   rng: () => number,
   wind: WindSystem | undefined,
+  snowUniform: SnowUniform | undefined,
   outMaterials: THREE.MeshStandardMaterial[]
 ): THREE.Object3D[] {
   const meshes: THREE.Object3D[] = [];
@@ -956,7 +990,7 @@ function buildFoliageMeshes(
         ? createConiferTuftGeometry()
         : createOrganicLeafPuffGeometry(cfg.id === 'birch' ? 0.22 : 0.16);
 
-    const mat = createWindFoliageMaterial(cfg.windFlexibility, wind);
+    const mat = createWindFoliageMaterial(cfg.windFlexibility, wind, false, snowUniform);
     outMaterials.push(mat);
 
     const inst = new THREE.InstancedMesh(geom, mat, clusterTransforms.length);
@@ -981,7 +1015,7 @@ function buildFoliageMeshes(
 
   // 2. Spezielle hängende Zweigvorhänge für die Trauerweide!
   if (cfg.growthStyle === 'willow') {
-    const curtainMesh = buildWillowCurtains(skeleton, cfg, rng, wind, outMaterials);
+    const curtainMesh = buildWillowCurtains(skeleton, cfg, rng, wind, snowUniform, outMaterials);
     if (curtainMesh) meshes.push(curtainMesh);
   }
 
@@ -993,6 +1027,7 @@ function buildWillowCurtains(
   cfg: SpeciesConfig,
   rng: () => number,
   wind: WindSystem | undefined,
+  snowUniform: SnowUniform | undefined,
   outMaterials: THREE.MeshStandardMaterial[]
 ): THREE.InstancedMesh | null {
   const outerSegments = skeleton.segments.filter((s) => !s.isTrunk && s.depth >= 2 && s.end.y > 2.1);
@@ -1003,7 +1038,7 @@ function buildWillowCurtains(
   frondGeom.rotateX(Math.PI); // Spitze zeigt nach unten
   frondGeom.translate(0, -0.5, 0);
 
-  const mat = createWindFoliageMaterial(cfg.windFlexibility * 1.4, wind, true);
+  const mat = createWindFoliageMaterial(cfg.windFlexibility * 1.4, wind, true, snowUniform);
   outMaterials.push(mat);
 
   const strands: Array<{ pos: THREE.Vector3; len: number; width: number; color: THREE.Color }> = [];
@@ -1068,7 +1103,8 @@ function createConiferTuftGeometry(): THREE.BufferGeometry {
 function createWindFoliageMaterial(
   flexibility: number,
   wind?: WindSystem,
-  isHanging = false
+  isHanging = false,
+  snowUniform?: SnowUniform
 ): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -1078,6 +1114,7 @@ function createWindFoliageMaterial(
   });
 
   if (wind) {
+    mat.customProgramCacheKey = () => `wind_foliage_${isHanging ? 'hang' : 'puff'}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = wind.uniforms.uTime;
       shader.uniforms.uWindStrength = wind.uniforms.uWindStrength;
@@ -1125,5 +1162,169 @@ function createWindFoliageMaterial(
     };
   }
 
+  // Sanfter weißer Schneefilm auf den Oberseiten der Blätter & Nadel-Etagen (weniger an hängenden Zweigen)
+  applyTopSnowShader(mat, snowUniform, {
+    maxCover: isHanging ? 0.36 : 0.86,
+    minSlopeY: isHanging ? 0.42 : 0.22,
+    maxSlopeY: isHanging ? 0.88 : 0.72,
+    cacheTag: isHanging ? 'willow_snow' : 'foliage_snow'
+  });
+
   return mat;
+}
+
+/**
+ * Erzeugt eine durchgehende, flache, organisch verlaufende 3D-Schneedecke über den
+ * Oberseiten aller flacheren Hauptäste, Astgabeln und Wurzelanläufe (1 Draw-Call).
+ * Die Ränder laufen seitlich nahtlos in die Rinde aus – keine einzelnen Klümpchen!
+ */
+function buildContinuousBranchSnowBlanket(
+  skeleton: TreeSkeleton,
+  rng: () => number,
+  snowUniform?: SnowUniform
+): THREE.Mesh | null {
+  if (!snowUniform) return null;
+
+  const positions: number[] = [];
+  const snowOffsets: number[] = [];
+  const normals: number[] = [];
+  const indices: number[] = [];
+
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3();
+  const upCrest = new THREE.Vector3();
+  const sideH = new THREE.Vector3();
+  const radial = new THREE.Vector3();
+  const basePt = new THREE.Vector3();
+  const offsetVec = new THREE.Vector3();
+
+  const arcSteps = 6; // Glatter Bogen über die Astoberseite (-66° .. +66°)
+  const maxArc = 1.16;
+  const lengthRings = 4; // Start, 2 sanft gewellte Zwischenringe, Ende
+  let vertexOffset = 0;
+
+  for (const seg of skeleton.segments) {
+    dir.subVectors(seg.end, seg.start);
+    const len = dir.length();
+    if (len < 0.14) continue;
+    dir.divideScalar(len);
+
+    // Sowohl flachere Äste als auch schräg nach außen laufende Wurzelanläufe berücksichtigen
+    const isRootSeg = seg.isTrunk && seg.depth >= 1 && seg.start.y < 0.75;
+    if (seg.isTrunk && !isRootSeg) continue;
+    if (Math.abs(dir.y) > 0.72) continue;
+
+    const avgR = (seg.radiusStart + seg.radiusEnd) * 0.5;
+    if (avgR < 0.048) continue;
+
+    // Senkrecht zum Ast nach oben ausgerichteter Scheitelvektor
+    upCrest.copy(worldUp).addScaledVector(dir, -worldUp.dot(dir));
+    if (upCrest.lengthSq() < 1e-4) continue;
+    upCrest.normalize();
+    sideH.crossVectors(dir, upCrest).normalize();
+
+    // Großzügige Überlappung an beiden Segment-Enden, damit aufeinanderfolgende Äste
+    // zu einer einzigen durchgehenden Schneedecke verschmelzen
+    const overlapStart = seg.radiusStart * 0.36;
+    const overlapEnd = seg.radiusEnd * 0.36;
+    const pStart = seg.start.clone().addScaledVector(dir, -overlapStart);
+    const pEnd = seg.end.clone().addScaledVector(dir, overlapEnd);
+
+    const driftPhase = rng() * Math.PI * 2;
+    const slopeFactor = 1 - Math.abs(dir.y) * 0.55;
+    const ringStride = arcSteps + 1;
+
+    for (let rIdx = 0; rIdx < lengthRings; rIdx++) {
+      const t = rIdx / (lengthRings - 1);
+      const center = pStart.clone().lerp(pEnd, t);
+      const localR = THREE.MathUtils.lerp(seg.radiusStart, seg.radiusEnd, t);
+
+      // Dezente, weiche Schneeverwehung entlang des Asts (flach & durchgehend, nie klumpig)
+      const gentleDrift = 0.88 + 0.16 * Math.sin(t * Math.PI * 1.5 + driftPhase);
+      const maxThickness = THREE.MathUtils.clamp(localR * 0.24, 0.024, 0.068) * slopeFactor * gentleDrift;
+
+      for (let i = 0; i <= arcSteps; i++) {
+        const u = i / arcSteps; // 0..1
+        const alpha = (u * 2 - 1) * maxArc; // -maxArc .. +maxArc
+        const cosA = Math.cos(alpha);
+        const sinA = Math.sin(alpha);
+
+        radial
+          .set(0, 0, 0)
+          .addScaledVector(upCrest, cosA)
+          .addScaledVector(sideH, sinA)
+          .normalize();
+
+        // Kissen-Profil: in der Scheitelmitte voll, an den Seitenrändern weich auf 0 in die Rinde abfallend
+        const edgeFade = Math.pow(Math.max(0, Math.cos((u * 2 - 1) * Math.PI * 0.5)), 1.35);
+        const ridgeLift = maxThickness * edgeFade;
+
+        // Basisposition leicht unter der Rindenoberfläche -> bei Schnee wächst die Decke nahtlos heraus
+        basePt.copy(center).addScaledVector(radial, localR * 0.96);
+        offsetVec
+          .copy(radial)
+          .multiplyScalar(localR * 0.045 + ridgeLift * 0.45)
+          .addScaledVector(worldUp, ridgeLift * 0.72);
+
+        positions.push(basePt.x, basePt.y, basePt.z);
+        snowOffsets.push(offsetVec.x, offsetVec.y, offsetVec.z);
+        normals.push(radial.x, radial.y, radial.z);
+      }
+    }
+
+    for (let rIdx = 0; rIdx < lengthRings - 1; rIdx++) {
+      for (let i = 0; i < arcSteps; i++) {
+        const a = vertexOffset + rIdx * ringStride + i;
+        const b = a + 1;
+        const c = a + ringStride;
+        const d = c + 1;
+        // Nach außen gerichtete Wicklung: (b-a) x (c-a) = (+sideH) x (+dir) = +upCrest (außen!)
+        indices.push(a, b, c);
+        indices.push(b, d, c);
+      }
+    }
+
+    vertexOffset += lengthRings * ringStride;
+  }
+
+  if (positions.length === 0) return null;
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute('aSnowOffset', new THREE.Float32BufferAttribute(snowOffsets, 3));
+  geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geom.setIndex(indices);
+  geom.computeBoundingSphere();
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xecf4fc,
+    roughness: 0.92,
+    metalness: 0.01
+  });
+  mat.customProgramCacheKey = () => 'branch_snow_blanket_v2';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSnowAmount = snowUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        attribute vec3 aSnowOffset;
+        uniform float uSnowAmount;
+      `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        float grow = smoothstep(0.05, 0.95, uSnowAmount);
+        transformed += aSnowOffset * grow;
+      `
+      );
+  };
+
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.name = 'BranchSnowBlanket';
+  mesh.receiveShadow = true;
+  return mesh;
 }

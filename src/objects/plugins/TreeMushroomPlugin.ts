@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
 import type {
   ObjectSceneContext,
@@ -69,7 +70,8 @@ function createBracketShelfGeometry(): THREE.BufferGeometry {
 function buildTreeMushroomInstance(
   id: string,
   seed: number,
-  spots: SerializedShelfSpot[]
+  spots: SerializedShelfSpot[],
+  snowUniform?: SnowUniform
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
 
@@ -87,6 +89,12 @@ function buildTreeMushroomInstance(
     color: topPalette[Math.floor(rng() * topPalette.length)],
     roughness: 0.82,
     metalness: 0.03
+  });
+  applyTopSnowShader(topMat, snowUniform, {
+    maxCover: 0.85,
+    minSlopeY: 0.42,
+    maxSlopeY: 0.82,
+    cacheTag: 'tree_mushroom_snow'
   });
 
   const rimMat = new THREE.MeshStandardMaterial({
@@ -180,7 +188,7 @@ export const TreeMushroomPlugin: SceneObjectPlugin = {
   category: 'mushrooms',
   placementMode: 'surface-paint',
 
-  createFromPlacement(id: string, seed: number, payload: PlacementPayload) {
+  createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const hits = payload.surfaceHits ?? [];
     if (hits.length === 0) return null;
     // Ausdünnen (mind. 0.48m Abstand, max. 3 Gruppen pro Strich)
@@ -201,11 +209,11 @@ export const TreeMushroomPlugin: SceneObjectPlugin = {
         });
       }
     }
-    return buildTreeMushroomInstance(id, seed, spots);
+    return buildTreeMushroomInstance(id, seed, spots, ctx.snowUniform);
   },
 
-  createFromData(id: string, seed: number, data: Record<string, unknown>) {
+  createFromData(id: string, seed: number, data: Record<string, unknown>, ctx: ObjectSceneContext) {
     const spots = Array.isArray(data.spots) ? (data.spots as SerializedShelfSpot[]) : [];
-    return buildTreeMushroomInstance(id, seed, spots);
+    return buildTreeMushroomInstance(id, seed, spots, ctx.snowUniform);
   }
 };

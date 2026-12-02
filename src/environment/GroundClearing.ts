@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
 import { createRng, fbm2D, randRange } from '../utils/rng';
+import { applyTopSnowShader, type SnowUniform } from './snowShader';
 
 /**
  * Erzeugt eine sanft gewölbte, moosige Märchenwald-Lichtung unter dem Baum
@@ -10,11 +11,12 @@ export class GroundClearing {
   public readonly group = new THREE.Group();
   public readonly groundMesh: THREE.Mesh;
   public readonly stoneMeshes: THREE.Mesh[] = [];
-  private readonly snowUniform = { value: 0 };
+  private readonly snowUniform: SnowUniform;
   private targetSnow = 0;
 
-  constructor(scene: THREE.Scene, wind: WindSystem) {
+  constructor(scene: THREE.Scene, wind: WindSystem, snowUniform: SnowUniform = { value: 0 }) {
     this.group.name = 'GroundClearing';
+    this.snowUniform = snowUniform;
 
     // 1. Organischer Waldboden-Hügel mit Vertex-Colors (moosiges Grün -> tiefes Waldgrün)
     const radius = 58;
@@ -62,7 +64,12 @@ export class GroundClearing {
       roughness: 0.95,
       metalness: 0.02
     });
-    this.injectSnowShader(groundMat, 0.86);
+    applyTopSnowShader(groundMat, this.snowUniform, {
+      maxCover: 0.88,
+      minSlopeY: 0.1,
+      maxSlopeY: 0.78,
+      cacheTag: 'ground_snow'
+    });
 
     this.groundMesh = new THREE.Mesh(plane, groundMat);
     this.groundMesh.receiveShadow = true;
@@ -83,7 +90,7 @@ export class GroundClearing {
   }
 
   public update(dt: number): void {
-    // Sanftes Anschneien / Abtauen der Landschaft über ~2.5 Sekunden
+    // Sanftes Anschneien / Abtauen der gesamten Landschaft & des Baums über ~2.5 Sekunden
     const rate = this.targetSnow > this.snowUniform.value ? 0.45 : 0.75;
     const diff = this.targetSnow - this.snowUniform.value;
     if (Math.abs(diff) > 0.002) {
@@ -93,67 +100,6 @@ export class GroundClearing {
         1
       );
     }
-  }
-
-  private injectSnowShader(mat: THREE.MeshStandardMaterial, maxCover: number, topOnly = false): void {
-    const snowU = this.snowUniform;
-    const prevCompile = mat.onBeforeCompile;
-    mat.onBeforeCompile = (shader, renderer) => {
-      prevCompile?.(shader, renderer);
-      shader.uniforms.uSnowAmount = snowU;
-
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          /* glsl */ `
-          #include <common>
-          varying vec3 vSnowWorldPos;
-          varying vec3 vSnowWorldNorm;
-        `
-        )
-        .replace(
-          '#include <beginnormal_vertex>',
-          /* glsl */ `
-          #include <beginnormal_vertex>
-          vSnowWorldNorm = normalize(mat3(modelMatrix) * objectNormal);
-        `
-        )
-        .replace(
-          '#include <worldpos_vertex>',
-          /* glsl */ `
-          #include <worldpos_vertex>
-          vSnowWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        `
-        );
-
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          /* glsl */ `
-          #include <common>
-          uniform float uSnowAmount;
-          varying vec3 vSnowWorldPos;
-          varying vec3 vSnowWorldNorm;
-        `
-        )
-        .replace(
-          '#include <color_fragment>',
-          /* glsl */ `
-          #include <color_fragment>
-          if (uSnowAmount > 0.005) {
-            float n = 0.5 + 0.5 * sin(vSnowWorldPos.x * 0.55) * cos(vSnowWorldPos.z * 0.55);
-            float patchNoise = 0.72 + 0.28 * n;
-            ${
-              topOnly
-                ? 'float slopeMask = smoothstep(0.25, 0.72, vSnowWorldNorm.y);'
-                : 'float slopeMask = smoothstep(0.1, 0.8, vSnowWorldNorm.y);'
-            }
-            float snowFactor = clamp(uSnowAmount * ${maxCover.toFixed(2)} * patchNoise * slopeMask, 0.0, 0.92);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.90, 0.96), snowFactor);
-          }
-        `
-        );
-    };
   }
 
   public getHeightAt(x: number, z: number): number {
@@ -263,7 +209,12 @@ export class GroundClearing {
       metalness: 0.04,
       flatShading: true
     });
-    this.injectSnowShader(stoneMat, 0.9, true);
+    applyTopSnowShader(stoneMat, this.snowUniform, {
+      maxCover: 0.9,
+      minSlopeY: 0.25,
+      maxSlopeY: 0.72,
+      cacheTag: 'stone_snow'
+    });
 
     for (let i = 0; i < 11; i++) {
       const r = randRange(rng, 3.8, 12.0);

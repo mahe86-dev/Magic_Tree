@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
 import type {
+  ObjectSceneContext,
   PlacedObjectInstance,
   PlacementPayload,
   SceneObjectPlugin
@@ -18,7 +20,8 @@ interface SerializedMossSpot {
 function buildMossInstance(
   id: string,
   seed: number,
-  spots: SerializedMossSpot[]
+  spots: SerializedMossSpot[],
+  snowUniform?: SnowUniform
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
 
@@ -29,6 +32,12 @@ function buildMossInstance(
     roughness: 0.96,
     metalness: 0.0,
     flatShading: true
+  });
+  applyTopSnowShader(mat, snowUniform, {
+    maxCover: 0.82,
+    minSlopeY: 0.25,
+    maxSlopeY: 0.78,
+    cacheTag: 'moss_snow'
   });
 
   const puffsPerSpot = 7;
@@ -113,7 +122,7 @@ export const MossPlugin: SceneObjectPlugin = {
   category: 'plants',
   placementMode: 'surface-paint',
 
-  createFromPlacement(id: string, seed: number, payload: PlacementPayload) {
+  createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const hits = payload.surfaceHits ?? [];
     if (hits.length === 0) return null;
     const spots: SerializedMossSpot[] = hits.map((h) => ({
@@ -124,11 +133,11 @@ export const MossPlugin: SceneObjectPlugin = {
       ny: h.normal.y,
       nz: h.normal.z
     }));
-    return buildMossInstance(id, seed, spots);
+    return buildMossInstance(id, seed, spots, ctx.snowUniform);
   },
 
-  createFromData(id: string, seed: number, data: Record<string, unknown>) {
+  createFromData(id: string, seed: number, data: Record<string, unknown>, ctx: ObjectSceneContext) {
     const spots = Array.isArray(data.spots) ? (data.spots as SerializedMossSpot[]) : [];
-    return buildMossInstance(id, seed, spots);
+    return buildMossInstance(id, seed, spots, ctx.snowUniform);
   }
 };

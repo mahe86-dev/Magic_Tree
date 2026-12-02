@@ -58,5 +58,6 @@ export interface GeneratedTree {
   foliageMeshes: THREE.Object3D[];
   skeleton: TreeSkeleton;
   setFoliageXRay(enabled: boolean): void;
+  updateSnowVisibility?(snowAmount: number): void;
   dispose(): void;
 }

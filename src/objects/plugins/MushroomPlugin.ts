@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
 import type {
   ObjectSceneContext,
@@ -133,7 +134,8 @@ function buildGroundMushroomInstance(
   pluginId: string,
   variety: MushroomVariety,
   seed: number,
-  spots: SerializedGroundMushroomSpot[]
+  spots: SerializedGroundMushroomSpot[],
+  snowUniform?: SnowUniform
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
 
@@ -170,6 +172,12 @@ function buildGroundMushroomInstance(
         roughness: 0.52
       })
     );
+    applyTopSnowShader(capMat, snowUniform, {
+      maxCover: 0.72,
+      minSlopeY: 0.48,
+      maxSlopeY: 0.88,
+      cacheTag: 'fly_agaric_snow'
+    });
     const dotMat = trackM(
       new THREE.MeshStandardMaterial({
         color: 0xfffaf0,
@@ -241,6 +249,12 @@ function buildGroundMushroomInstance(
         roughness: 0.62
       })
     );
+    applyTopSnowShader(chanMat, snowUniform, {
+      maxCover: 0.65,
+      minSlopeY: 0.52,
+      maxSlopeY: 0.9,
+      cacheTag: 'chanterelle_snow'
+    });
     glowMat = chanMat;
 
     for (const s of spots) {
@@ -272,6 +286,12 @@ function buildGroundMushroomInstance(
     const capGeom = trackG(createPorciniCapGeom());
     const stemMat = trackM(new THREE.MeshStandardMaterial({ color: 0xe6d6bc, roughness: 0.9 }));
     const capMat = trackM(new THREE.MeshStandardMaterial({ color: 0x7a4626, roughness: 0.58 }));
+    applyTopSnowShader(capMat, snowUniform, {
+      maxCover: 0.8,
+      minSlopeY: 0.45,
+      maxSlopeY: 0.85,
+      cacheTag: 'porcini_snow'
+    });
 
     for (const s of spots) {
       anchorPos.x += s.x;
@@ -344,7 +364,12 @@ function makeMushroomPlugin(
     category: 'mushrooms',
     placementMode: 'surface-paint',
 
-    createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
+    createFromPlacement(
+      instId: string,
+      seed: number,
+      payload: PlacementPayload,
+      ctx: ObjectSceneContext
+    ) {
       const hits = payload.surfaceHits ?? [];
       if (hits.length === 0) return null;
       // Ausgedünnte Auswahl (mind. 0.58m Abstand, max. 4 Stellen pro Strich), damit Gruppen locker wirken
@@ -365,12 +390,17 @@ function makeMushroomPlugin(
           });
         }
       }
-      return buildGroundMushroomInstance(instId, id, variety, seed, thinned);
+      return buildGroundMushroomInstance(instId, id, variety, seed, thinned, ctx.snowUniform);
     },
 
-    createFromData(instId: string, seed: number, data: Record<string, unknown>) {
+    createFromData(
+      instId: string,
+      seed: number,
+      data: Record<string, unknown>,
+      ctx: ObjectSceneContext
+    ) {
       const spots = Array.isArray(data.spots) ? (data.spots as SerializedGroundMushroomSpot[]) : [];
-      return buildGroundMushroomInstance(instId, id, variety, seed, spots);
+      return buildGroundMushroomInstance(instId, id, variety, seed, spots, ctx.snowUniform);
     }
   };
 }

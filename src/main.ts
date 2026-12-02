@@ -31,6 +31,7 @@ import { GroundClearing } from './environment/GroundClearing';
 import { MIST_SPHERE_RADIUS, MistSystem } from './environment/MistSystem';
 import { RAINBOW_SPHERE_RADIUS, RainbowSystem } from './environment/RainbowSystem';
 import { SkySystem } from './environment/SkySystem';
+import type { SnowUniform } from './environment/snowShader';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
@@ -68,13 +69,14 @@ function bootstrap(): void {
 
   const state = new AppState();
   const wind = new WindSystem();
+  const snowUniform: SnowUniform = { value: 0 };
   const sceneManager = new SceneManager(webglCanvas);
   const skySystem = new SkySystem(sceneManager.scene);
   const cloudSystem = new CloudSystem(sceneManager.scene);
   const mistSystem = new MistSystem(sceneManager.scene);
   const rainbowSystem = new RainbowSystem(sceneManager.scene);
   const auroraSystem = new AuroraSystem(sceneManager.scene);
-  const groundClearing = new GroundClearing(sceneManager.scene, wind);
+  const groundClearing = new GroundClearing(sceneManager.scene, wind, snowUniform);
   const weatherSystem = new WeatherSystem(sceneManager.scene, (x, z) =>
     groundClearing.getHeightAt(x, z)
   );
@@ -88,7 +90,8 @@ function bootstrap(): void {
   const objectManager = new SceneObjectManager(sceneManager.scene, registry, {
     getSkeleton: () => currentTree?.skeleton ?? null,
     wind,
-    isNight: () => skySystem.isNightLike()
+    isNight: () => skySystem.isNightLike(),
+    snowUniform
   });
 
   const persistScene = (): void => {
@@ -155,7 +158,7 @@ function bootstrap(): void {
       sceneManager.scene.remove(currentTree.group);
       currentTree.dispose();
     }
-    currentTree = generateTreeFromSketch(species, sketch, seed, wind);
+    currentTree = generateTreeFromSketch(species, sketch, seed, wind, snowUniform);
     sceneManager.scene.add(currentTree.group);
 
     currentTree.setFoliageXRay(state.mode === 'edit' && state.editTab === 'objects');
@@ -404,18 +407,25 @@ function bootstrap(): void {
     async onSelectSpecies(species) {
       if (species === state.species) return;
       const confirmed = await hud.showConfirmDialog(
-        'Mit der Auswahl einer neuen Kategorie wird der aktuelle Baum inkl. aller platzierten Objekte gelöscht. Fortfahren?'
+        'Mit der Auswahl einer neuen Kategorie wird der aktuelle Baum inkl. aller platzierten Objekte und Himmels-Elemente gelöscht. Fortfahren?'
       );
       if (!confirmed) return;
 
       objectManager.clear();
+      state.sky.clouds = [];
+      state.sky.mist = [];
+      state.sky.rainbows = [];
+      state.sky.auroras = [];
+      state.sky.weather = 'none';
+      applySkyAndClouds(true, true, true, true);
+
       state.setSpecies(species);
       currentSketch = createPresetSketch(species);
       sketchHistory.length = 0;
       editOverlay.setSketch(currentSketch);
       rebuildTree(species, currentSketch, state.treeSeed);
       syncObjectMeta();
-      hud.showToast('Baumart gewechselt — alle Objekte zurückgesetzt');
+      hud.showToast('Baumart gewechselt — alle Objekte & Himmels-Elemente zurückgesetzt');
     },
 
     onSelectTreeBrush(brush) {
@@ -732,6 +742,7 @@ function bootstrap(): void {
     auroraSystem.update(wind.elapsed);
     weatherSystem.update(dt, wind.elapsed, wind);
     groundClearing.update(dt);
+    currentTree?.updateSnowVisibility?.(snowUniform.value);
     objectManager.update(dt, wind.elapsed);
     sceneManager.update(dt);
     sceneManager.render();

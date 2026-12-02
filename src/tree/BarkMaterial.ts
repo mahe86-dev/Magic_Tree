@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyTopSnowShader, type SnowUniform } from '../environment/snowShader';
 import { createRng, randRange } from '../utils/rng';
 import { SPECIES_CONFIGS } from './species';
 import type { TreeSpeciesId } from './types';
@@ -8,15 +9,25 @@ import type { TreeSpeciesId } from './types';
  * (inkl. ikonischer weiß-schwarzer Birkenrinde, knorriger Eichenrinde usw.).
  * Funktioniert auch in Headless-/Unit-Test-Umgebungen ohne DOM-Canvas per Fallback.
  */
-export function createBarkMaterial(species: TreeSpeciesId): THREE.MeshStandardMaterial {
+export function createBarkMaterial(
+  species: TreeSpeciesId,
+  snowUniform?: SnowUniform
+): THREE.MeshStandardMaterial {
   const cfg = SPECIES_CONFIGS[species];
 
   if (typeof document === 'undefined') {
-    return new THREE.MeshStandardMaterial({
+    const fallback = new THREE.MeshStandardMaterial({
       color: cfg.barkBaseColor,
       roughness: 0.92,
       metalness: 0.02
     });
+    applyTopSnowShader(fallback, snowUniform, {
+      maxCover: 0.85,
+      minSlopeY: 0.34,
+      maxSlopeY: 0.82,
+      cacheTag: `bark_snow_${species}`
+    });
+    return fallback;
   }
 
   const size = 256;
@@ -117,11 +128,18 @@ export function createBarkMaterial(species: TreeSpeciesId): THREE.MeshStandardMa
   bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.repeat.set(2, 4);
 
-  return new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     map,
     bumpMap,
     bumpScale: species === 'birch' ? 0.03 : 0.08,
     roughness: species === 'birch' ? 0.78 : 0.92,
     metalness: 0.02
   });
+  applyTopSnowShader(mat, snowUniform, {
+    maxCover: 0.86,
+    minSlopeY: 0.34,
+    maxSlopeY: 0.82,
+    cacheTag: `bark_snow_${species}`
+  });
+  return mat;
 }

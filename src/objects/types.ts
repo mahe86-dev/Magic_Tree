@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
+import type { SnowUniform } from '../environment/snowShader';
 import type {
   BranchAnchorHit,
   BranchArchHit,
@@ -29,6 +30,7 @@ export interface ObjectSceneContext {
   getSkeleton: () => TreeSkeleton | null;
   wind: WindSystem;
   isNight: () => boolean;
+  snowUniform?: SnowUniform;
 }
 
 export interface PlacedObjectInstance {
