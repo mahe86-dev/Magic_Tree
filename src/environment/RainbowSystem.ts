@@ -34,7 +34,7 @@ export class RainbowSystem {
   public setNightMode(isNight: boolean): void {
     this.isNight = isNight;
     for (const e of this.entries) {
-      e.mat.uniforms.uOpacity.value = isNight ? 0.54 : 0.74;
+      e.mat.uniforms.uOpacity.value = isNight ? 0.72 : 0.88;
     }
   }
 
@@ -64,12 +64,16 @@ export class RainbowSystem {
 
     const centerAz = rb.startAzimuth + deltaAz * 0.5;
     const halfSpanAz = Math.abs(deltaAz) * 0.5;
-    const baseEl = THREE.MathUtils.clamp(rb.baseElevation, 0.02, 0.65);
+    // Bis deutlich unter den Horizont (-0.14 rad) zulassen; nahe am Horizont sauber bis hinter den Horizont ziehen
+    let baseEl = THREE.MathUtils.clamp(rb.baseElevation, -0.14, 0.65);
+    if (baseEl < 0.08) {
+      baseEl = Math.min(baseEl, -0.09);
+    }
 
     // Harmonischer, breiter Rundbogen (echte Halbkreis-Parametrisierung statt spitzer Sinus-Kuppe)
-    const desiredHeight = Math.max(0.24, rb.peakElevation - baseEl);
-    const maxRoundHeight = Math.max(0.32, halfSpanAz * 0.78);
-    const archHeight = Math.min(desiredHeight, maxRoundHeight, 1.32 - baseEl);
+    const desiredHeight = Math.max(0.28, rb.peakElevation - baseEl);
+    const maxRoundHeight = Math.max(0.36, halfSpanAz * 0.8);
+    const archHeight = Math.min(desiredHeight, maxRoundHeight, 1.35 - baseEl);
 
     const segments = 72;
     const bandWidth = 7.4; // Breite des Spektralbands im 3D-Raum
@@ -137,10 +141,10 @@ export class RainbowSystem {
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       fog: false,
       uniforms: {
-        uOpacity: { value: this.isNight ? 0.54 : 0.74 },
+        uOpacity: { value: this.isNight ? 0.72 : 0.88 },
         uTime: { value: 0 }
       },
       vertexShader: /* glsl */ `
@@ -155,35 +159,37 @@ export class RainbowSystem {
         uniform float uTime;
         varying vec2 vUv;
 
-        // Weiches 7-Farben-Regenbogen-Spektrum (v=0 innen Violett -> v=1 außen Rot)
+        // Kräftiges, sattes 7-Farben-Spektrum mit deutlich ausgeprägtem rotem Außenband
         vec3 spectrum(float v) {
-          vec3 violet = vec3(0.56, 0.30, 0.98);
-          vec3 blue   = vec3(0.24, 0.56, 1.00);
-          vec3 cyan   = vec3(0.22, 0.88, 0.92);
-          vec3 green  = vec3(0.32, 0.92, 0.44);
-          vec3 yellow = vec3(1.00, 0.92, 0.28);
-          vec3 orange = vec3(1.00, 0.58, 0.18);
-          vec3 red    = vec3(0.98, 0.26, 0.30);
+          vec3 violet = vec3(0.56, 0.15, 1.00);
+          vec3 blue   = vec3(0.10, 0.42, 1.00);
+          vec3 cyan   = vec3(0.06, 0.84, 0.96);
+          vec3 green  = vec3(0.16, 0.90, 0.32);
+          vec3 yellow = vec3(1.00, 0.90, 0.06);
+          vec3 orange = vec3(1.00, 0.44, 0.04);
+          vec3 red    = vec3(1.00, 0.08, 0.14);
 
-          if (v < 0.166) return mix(violet, blue, v / 0.166);
-          if (v < 0.333) return mix(blue, cyan, (v - 0.166) / 0.167);
-          if (v < 0.500) return mix(cyan, green, (v - 0.333) / 0.167);
-          if (v < 0.666) return mix(green, yellow, (v - 0.500) / 0.166);
-          if (v < 0.833) return mix(yellow, orange, (v - 0.666) / 0.167);
-          return mix(orange, red, (v - 0.833) / 0.167);
+          if (v < 0.15) return violet;
+          if (v < 0.28) return mix(violet, blue, (v - 0.15) / 0.13);
+          if (v < 0.40) return mix(blue, cyan, (v - 0.28) / 0.12);
+          if (v < 0.53) return mix(cyan, green, (v - 0.40) / 0.13);
+          if (v < 0.66) return mix(green, yellow, (v - 0.53) / 0.13);
+          if (v < 0.78) return mix(yellow, orange, (v - 0.66) / 0.12);
+          if (v < 0.86) return mix(orange, red, (v - 0.78) / 0.08);
+          return red;
         }
 
         void main() {
-          // Weiches Ausblenden an Innen-/Außenrand des Bandes
-          float bandMask = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
-          // Kräftige Farben bis weit hinunter – nur ganz am Fußpunkt sanft ausblenden
-          float endMask = smoothstep(0.0, 0.055, vUv.x) * smoothstep(1.0, 0.945, vUv.x);
+          // Weiches Ausblenden nur an den äußersten 8 % der Kanten -> volles Rot & Violett bleiben sichtbar!
+          float bandMask = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.92, vUv.y);
+          // Volle Intensität bis ganz hinunter in den Horizont
+          float endMask = smoothstep(0.0, 0.025, vUv.x) * smoothstep(1.0, 0.975, vUv.x);
           // Sanfter märchenhafter Schimmer
-          float shimmer = 0.93 + 0.07 * sin(uTime * 0.9 + vUv.x * 8.0);
+          float shimmer = 0.95 + 0.05 * sin(uTime * 0.9 + vUv.x * 8.0);
 
-          vec3 col = spectrum(clamp(vUv.y, 0.0, 1.0));
+          vec3 col = spectrum(clamp(vUv.y, 0.0, 1.0)) * 1.12;
           float alpha = bandMask * endMask * uOpacity * shimmer;
-          gl_FragColor = vec4(col * alpha, alpha);
+          gl_FragColor = vec4(col, alpha);
         }
       `
     });

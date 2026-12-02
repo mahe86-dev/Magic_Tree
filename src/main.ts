@@ -327,7 +327,7 @@ function bootstrap(): void {
         width,
         height,
         RAINBOW_SPHERE_RADIUS,
-        0.02
+        -0.14
       );
       const endCoord = mapScreenToSkySpherical(
         stroke[stroke.length - 1],
@@ -335,7 +335,7 @@ function bootstrap(): void {
         width,
         height,
         RAINBOW_SPHERE_RADIUS,
-        0.02
+        -0.14
       );
 
       let maxEl = Math.max(startCoord.elevation, endCoord.elevation);
@@ -346,7 +346,7 @@ function bootstrap(): void {
           width,
           height,
           RAINBOW_SPHERE_RADIUS,
-          0.02
+          -0.14
         );
         if (c.elevation > maxEl) maxEl = c.elevation;
       }

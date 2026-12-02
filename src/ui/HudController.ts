@@ -347,7 +347,7 @@ export class HudController {
     topWrap.style.width = '100%';
 
     const topBar = document.createElement('div');
-    topBar.className = 'hud-top-bar';
+    topBar.className = 'hud-top-bar edit-top-bar';
 
     const tabs = document.createElement('div');
     tabs.className = 'glass-panel edit-tabs';
@@ -367,9 +367,11 @@ export class HudController {
     }
     topBar.appendChild(tabs);
 
-    const doneBtn = this.createBtn('✓ Fertig (3D ansehen)', 'primary', () =>
-      this.actions.onToggleMode('view')
-    );
+    const doneBtn = document.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.className = 'btn primary edit-done-btn';
+    doneBtn.innerHTML = '✓ Fertig<span class="desktop-only-label"> (3D ansehen)</span>';
+    doneBtn.addEventListener('click', () => this.actions.onToggleMode('view'));
     topBar.appendChild(doneBtn);
     topWrap.appendChild(topBar);
 

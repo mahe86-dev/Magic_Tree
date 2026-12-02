@@ -283,24 +283,43 @@ body,
 }
 
 /* Edit-Mode Top Tabs */
+.edit-top-bar {
+  align-items: center;
+  gap: 6px;
+}
+
 .edit-tabs {
   display: inline-flex;
-  gap: 6px;
-  padding: 5px;
+  gap: 4px;
+  padding: 4px;
   border-radius: var(--radius-pill);
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.edit-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .edit-tabs .btn {
   border-radius: var(--radius-pill);
   border-color: transparent;
   background: transparent;
-  min-height: 38px;
-  padding: 7px 14px;
+  min-height: 36px;
+  padding: 6px 12px;
+  flex-shrink: 0;
 }
 
 .edit-tabs .btn.active {
   background: linear-gradient(135deg, rgba(64, 198, 152, 0.36), rgba(45, 134, 168, 0.44));
   border-color: var(--border-active);
+}
+
+.edit-done-btn {
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
 }
 
 .hint-banner {
@@ -556,14 +575,31 @@ body,
 }
 
 @media (max-width: 640px) {
-  .brand-sub {
+  .brand-sub,
+  .desktop-only-label {
     display: none;
   }
 
   .btn {
-    min-height: 42px;
-    padding: 8px 11px;
-    font-size: 0.82rem;
+    min-height: 40px;
+    padding: 7px 10px;
+    font-size: 0.8rem;
+  }
+
+  .edit-tabs {
+    flex: 1 1 auto;
+  }
+
+  .edit-tabs .btn {
+    min-height: 36px;
+    padding: 6px 9px;
+    font-size: 0.78rem;
+  }
+
+  .edit-done-btn {
+    min-height: 38px;
+    padding: 6px 11px;
+    font-size: 0.8rem;
   }
 
   .edit-dock {
@@ -577,7 +613,7 @@ body,
   }
 
   .hint-banner {
-    font-size: 0.78rem;
-    padding: 6px 11px;
+    font-size: 0.76rem;
+    padding: 6px 10px;
   }
 }
