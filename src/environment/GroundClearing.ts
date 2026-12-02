@@ -3,16 +3,37 @@ import type { WindSystem } from '../core/WindSystem';
 import { createRng, fbm2D, randRange } from '../utils/rng';
 import { applyTopSnowShader, type SnowUniform } from './snowShader';
 
+export interface StoneFootprint {
+  x: number;
+  z: number;
+  radiusX: number;
+  radiusZ: number;
+  rotY: number;
+}
+
+interface GrassBladeRecord {
+  x: number;
+  y: number;
+  z: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+}
+
 /**
  * Erzeugt eine sanft gewölbte, moosige Märchenwald-Lichtung unter dem Baum
- * inkl. wiegender Grasbüschel (InstancedMesh) und ein paar stilisierten Waldsteinen.
+ * inkl. wiegender Grasbüschel (InstancedMesh), die unter platzierten Steinen sauber ausgeblendet werden.
  */
 export class GroundClearing {
   public readonly group = new THREE.Group();
   public readonly groundMesh: THREE.Mesh;
-  public readonly stoneMeshes: THREE.Mesh[] = [];
   private readonly snowUniform: SnowUniform;
   private targetSnow = 0;
+  private grassMesh: THREE.InstancedMesh | null = null;
+  private readonly grassBlades: GrassBladeRecord[] = [];
 
   constructor(scene: THREE.Scene, wind: WindSystem, snowUniform: SnowUniform = { value: 0 }) {
     this.group.name = 'GroundClearing';
@@ -78,9 +99,6 @@ export class GroundClearing {
 
     // 2. Wiegender Gras-/Farn-Ring rund um den Baum (InstancedMesh + Wind-Shader)
     this.addGrassTufts(wind);
-
-    // 3. Ein paar verträumte bemooste Steine am Rand der Lichtung
-    this.addClearingStones();
 
     scene.add(this.group);
   }
@@ -185,10 +203,27 @@ export class GroundClearing {
       const z = Math.sin(angle) * r;
       const y = this.getHeightAt(x, z);
 
-      dummy.position.set(x, y - 0.02, z);
-      dummy.rotation.set(randRange(rng, -0.18, 0.18), rng() * Math.PI * 2, randRange(rng, -0.18, 0.18));
+      const rotX = randRange(rng, -0.18, 0.18);
+      const rotY = rng() * Math.PI * 2;
+      const rotZ = randRange(rng, -0.18, 0.18);
       const s = randRange(rng, 0.65, 1.55);
-      dummy.scale.set(s, s * randRange(rng, 0.85, 1.35), s);
+      const scaleY = s * randRange(rng, 0.85, 1.35);
+
+      this.grassBlades.push({
+        x,
+        y: y - 0.02,
+        z,
+        rotX,
+        rotY,
+        rotZ,
+        scaleX: s,
+        scaleY,
+        scaleZ: s
+      });
+
+      dummy.position.set(x, y - 0.02, z);
+      dummy.rotation.set(rotX, rotY, rotZ);
+      dummy.scale.set(s, scaleY, s);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
 
@@ -197,40 +232,59 @@ export class GroundClearing {
     }
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this.grassMesh = inst;
     this.group.add(inst);
   }
 
-  private addClearingStones(): void {
-    const rng = createRng(888);
-    const stoneGeom = new THREE.DodecahedronGeometry(1, 1);
-    const stoneMat = new THREE.MeshStandardMaterial({
-      color: 0x4b555c,
-      roughness: 0.92,
-      metalness: 0.04,
-      flatShading: true
-    });
-    applyTopSnowShader(stoneMat, this.snowUniform, {
-      maxCover: 0.9,
-      minSlopeY: 0.25,
-      maxSlopeY: 0.72,
-      cacheTag: 'stone_snow'
+  /**
+   * Blendet alle Grashalme aus, die unter oder direkt am Rand eines platzierten Steins liegen
+   * (und stellt sie wieder her, falls der Stein später gelöscht wird).
+   */
+  public updateStoneFootprints(footprints: StoneFootprint[]): void {
+    if (!this.grassMesh) return;
+    const dummy = new THREE.Object3D();
+
+    // Rotierte Ellipsen-Parameter pro Stein vorberechnen
+    const prepared = footprints.map((fp) => {
+      const cos = Math.cos(-fp.rotY);
+      const sin = Math.sin(-fp.rotY);
+      // Sicherheitszuschlag (1.24x + 0.1m), damit auch bei asymmetrischen Steinformen kein Halm durch die Flanken ragt
+      const rx = Math.max(0.24, fp.radiusX * 1.24 + 0.1);
+      const rz = Math.max(0.24, fp.radiusZ * 1.24 + 0.1);
+      return { x: fp.x, z: fp.z, cos, sin, invRx: 1 / rx, invRz: 1 / rz };
     });
 
-    for (let i = 0; i < 11; i++) {
-      const r = randRange(rng, 3.8, 12.0);
-      const a = (i / 11) * Math.PI * 2 + randRange(rng, -0.25, 0.25);
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      const y = this.getHeightAt(x, z);
+    for (let i = 0; i < this.grassBlades.length; i++) {
+      const b = this.grassBlades[i];
+      let underStone = false;
 
-      const stone = new THREE.Mesh(stoneGeom, stoneMat);
-      stone.position.set(x, y + 0.12, z);
-      stone.scale.set(randRange(rng, 0.35, 0.95), randRange(rng, 0.22, 0.55), randRange(rng, 0.35, 0.85));
-      stone.rotation.set(randRange(rng, 0, 1), randRange(rng, 0, Math.PI), randRange(rng, 0, 1));
-      stone.castShadow = true;
-      stone.receiveShadow = true;
-      this.stoneMeshes.push(stone);
-      this.group.add(stone);
+      for (let j = 0; j < prepared.length; j++) {
+        const p = prepared[j];
+        const dx = b.x - p.x;
+        const dz = b.z - p.z;
+        const lx = dx * p.cos - dz * p.sin;
+        const lz = dx * p.sin + dz * p.cos;
+        const nx = lx * p.invRx;
+        const nz = lz * p.invRz;
+        if (nx * nx + nz * nz <= 1.0) {
+          underStone = true;
+          break;
+        }
+      }
+
+      if (underStone) {
+        dummy.position.set(b.x, b.y - 4, b.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(0, 0, 0);
+      } else {
+        dummy.position.set(b.x, b.y, b.z);
+        dummy.rotation.set(b.rotX, b.rotY, b.rotZ);
+        dummy.scale.set(b.scaleX, b.scaleY, b.scaleZ);
+      }
+      dummy.updateMatrix();
+      this.grassMesh.setMatrixAt(i, dummy.matrix);
     }
+
+    this.grassMesh.instanceMatrix.needsUpdate = true;
   }
 }

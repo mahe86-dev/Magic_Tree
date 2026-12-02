@@ -4,6 +4,7 @@ import type { SnowUniform } from '../environment/snowShader';
 import type {
   BranchAnchorHit,
   BranchArchHit,
+  StoneShapeHit,
   SurfaceHit,
   VolumeZoneHit
 } from '../editor/ProjectionMapper';
@@ -14,14 +15,16 @@ export type PlacementMode =
   | 'surface-paint'
   | 'branch-perch'
   | 'tree-roam'
-  | 'volume-zone';
+  | 'volume-zone'
+  | 'ground-shape';
 
-export type ObjectCategory = 'animals' | 'mushrooms' | 'plants' | 'magic';
+export type ObjectCategory = 'animals' | 'mushrooms' | 'plants' | 'stones' | 'magic';
 
 export interface PlacementPayload {
   branchAnchors?: BranchAnchorHit[];
   branchArches?: BranchArchHit[];
   surfaceHits?: SurfaceHit[];
+  stoneShape?: StoneShapeHit | null;
   perchPoint?: PerchPoint | null;
   volumeZone?: VolumeZoneHit;
 }

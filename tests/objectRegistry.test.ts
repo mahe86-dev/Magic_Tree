@@ -6,7 +6,7 @@ import { createDefaultObjectRegistry } from '../src/objects/plugins';
 import type { SceneObjectPlugin } from '../src/objects/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
-  it('enthält alle 17 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
+  it('enthält alle 22 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
     const registry = createDefaultObjectRegistry();
     expect(registry.getByCategory('animals').map((p) => p.id)).toEqual([
       'owl',
@@ -30,7 +30,65 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
       'tulip',
       'daisy'
     ]);
+    expect(registry.getByCategory('stones').map((p) => p.id)).toEqual([
+      'granite',
+      'basalt',
+      'sandstone',
+      'limestone',
+      'quartz'
+    ]);
     expect(registry.getByCategory('magic').map((p) => p.id)).toEqual(['firefly']);
+  });
+
+  it('erzeugt gezeichnete Steine formgetreu und löscht nur Steine beim Kategorie-Leeren', () => {
+    const registry = createDefaultObjectRegistry();
+    const scene = new THREE.Scene();
+    const manager = new SceneObjectManager(scene, registry, {
+      getSkeleton: () => null,
+      wind: new WindSystem(),
+      isNight: () => false
+    });
+
+    const stone = manager.spawnFromPlacement('sandstone', {
+      stoneShape: {
+        position: new THREE.Vector3(-2.5, 0.05, 1.5),
+        radiusX: 1.4,
+        radiusY: 0.65,
+        radiusZ: 0.95,
+        rotY: 0.25,
+        profile: [1.1, 1.0, 0.9, 1.0, 1.15, 0.95, 0.85, 1.0]
+      }
+    });
+    const quartz = manager.spawnFromPlacement('quartz', {
+      stoneShape: {
+        position: new THREE.Vector3(2.0, 0.0, 2.0),
+        radiusX: 0.7,
+        radiusY: 1.5,
+        radiusZ: 0.7,
+        rotY: 0
+      }
+    });
+    manager.spawnFromPlacement('sunflower', {
+      surfaceHits: [{ position: new THREE.Vector3(1, 0, 1), normal: new THREE.Vector3(0, 1, 0) }]
+    });
+
+    expect(stone).not.toBeNull();
+    expect(quartz).not.toBeNull();
+    expect(manager.getCountByCategory('stones')).toBe(2);
+    expect(manager.getObjectsByCategory('stones')).toHaveLength(2);
+    expect(manager.getInstancesByCategory('stones')).toHaveLength(2);
+
+    // Stein-Sockel muss sauber im Boden verankert sein (lokales minY < -0.15 -> kein schwebender Schatten)
+    const quartzRock = quartz!.object3D.children[0] as THREE.Mesh;
+    quartzRock.geometry.computeBoundingBox();
+    expect(quartzRock.geometry.boundingBox!.min.y).toBeLessThan(-0.15);
+    expect(quartzRock.geometry.boundingBox!.max.y).toBeGreaterThan(1.0);
+
+    const removed = manager.removeByCategory('stones');
+    expect(removed).toBe(2);
+    expect(manager.getCountByCategory('stones')).toBe(0);
+    expect(manager.getCountByCategory('plants')).toBe(1);
+    manager.clear();
   });
 
   it('entfernt beim kategoriebezogenen Leeren ausschließlich Objekte der aktiven Kategorie', () => {

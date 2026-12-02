@@ -4,6 +4,7 @@ import {
   mapScreenToSkySpherical,
   mapStrokeToBranchAnchors,
   mapStrokeToLianaPlacement,
+  mapStrokeToStoneShape,
   mapTapToPerchPoint,
   projectWorldToScreen,
   screenToTree2D
@@ -116,5 +117,37 @@ describe('ProjectionMapper', () => {
     expect(result.arches[0].start.distanceTo(result.arches[0].end)).toBeGreaterThan(1.0);
 
     tree.dispose();
+  });
+
+  it('leitet aus einer 2D-Steinform am Boden Größe, Proportionen und 8-Sektor-Profil ab', () => {
+    const cam = makeEditCamera();
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial()
+    );
+    ground.updateMatrixWorld();
+
+    // Breiter flacher Stein auf dem Boden im Vordergrund
+    const leftBase = projectWorldToScreen(new THREE.Vector3(-4.2, 0, 2.0), cam, width, height);
+    const rightBase = projectWorldToScreen(new THREE.Vector3(-1.4, 0, 2.0), cam, width, height);
+    const topMid = projectWorldToScreen(new THREE.Vector3(-2.8, 0.9, 2.0), cam, width, height);
+
+    const stroke = [
+      { x: leftBase.x, y: leftBase.y },
+      { x: leftBase.x + 12, y: topMid.y },
+      { x: topMid.x, y: topMid.y },
+      { x: rightBase.x - 12, y: topMid.y },
+      { x: rightBase.x, y: rightBase.y },
+      { x: topMid.x, y: leftBase.y }
+    ];
+
+    const shape = mapStrokeToStoneShape(stroke, ground, cam, width, height, 0, () => 0);
+    expect(shape).not.toBeNull();
+    expect(shape!.radiusX).toBeGreaterThan(shape!.radiusY);
+    expect(shape!.profile).toHaveLength(8);
+    expect(Math.abs(shape!.position.y)).toBeLessThan(0.15);
+
+    ground.geometry.dispose();
+    (ground.material as THREE.Material).dispose();
   });
 });

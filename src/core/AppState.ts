@@ -9,7 +9,7 @@ export type SkyTool = 'celestial' | 'clouds' | 'mist' | 'rainbow' | 'aurora';
 export type SkyCategory = 'celestial' | 'mood' | 'weather' | 'clouds' | 'effects';
 export type AuroraPaletteId = 'emerald' | 'violet' | 'ice' | 'rose';
 export type WeatherType = 'none' | 'rain' | 'snow';
-export type BaukastenFilterCategory = 'all' | 'animals' | 'mushrooms' | 'plants' | 'magic';
+export type BaukastenFilterCategory = 'all' | 'animals' | 'mushrooms' | 'plants' | 'stones' | 'magic';
 
 export interface CloudStrokeData {
   id: string;
@@ -65,6 +65,8 @@ export interface SerializedScene {
   sky: SkyStateData;
   windStrength: number;
   objects: SerializedPlacedObject[];
+  /** Markiert, dass Default-Steine bereits als Baukasten-Objekte verwaltet werden */
+  stonesManaged?: boolean;
 }
 
 export interface AppStateSnapshot {

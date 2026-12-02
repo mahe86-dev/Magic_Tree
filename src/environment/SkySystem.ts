@@ -244,13 +244,13 @@ export class SkySystem {
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 70;
-    const d = 14;
+    const d = 17;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d + 4;
-    this.sunLight.shadow.camera.bottom = -d + 2;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.camera.top = d + 2;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.014;
     this.group.add(this.sunLight);
     this.group.add(this.sunLight.target);
     this.sunLight.target.position.set(0, 3.2, 0);

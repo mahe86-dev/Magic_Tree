@@ -138,6 +138,30 @@ export class SceneObjectManager {
     return count;
   }
 
+  /** Liefert alle 3D-Objekte einer Kategorie (z. B. alle platzierten Steine als Moos-Zieloberfläche). */
+  public getObjectsByCategory(category: ObjectCategory): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    for (const inst of this.instances) {
+      const plugin = this.registry.get(inst.pluginId);
+      if (plugin?.category === category) {
+        out.push(inst.object3D);
+      }
+    }
+    return out;
+  }
+
+  /** Liefert alle platzierten Objekt-Instanzen einer Kategorie inkl. Metadaten (z. B. Stein-Grundflächen). */
+  public getInstancesByCategory(category: ObjectCategory): PlacedObjectInstance[] {
+    const out: PlacedObjectInstance[] = [];
+    for (const inst of this.instances) {
+      const plugin = this.registry.get(inst.pluginId);
+      if (plugin?.category === category) {
+        out.push(inst);
+      }
+    }
+    return out;
+  }
+
   public removeByCategory(category: ObjectCategory): number {
     const ids = this.instances
       .filter((inst) => this.registry.get(inst.pluginId)?.category === category)

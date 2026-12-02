@@ -215,6 +215,17 @@ export class EditOverlay {
         for (let i = 1; i < this.liveScreenStroke.length; i++) {
           ctx.lineTo(this.liveScreenStroke[i].x, this.liveScreenStroke[i].y);
         }
+        // Bei Steinen gezeichnete Fläche leicht halbtransparent füllen wie beim Baum-Umriss
+        if (
+          state.activeObjectTool === 'granite' ||
+          state.activeObjectTool === 'basalt' ||
+          state.activeObjectTool === 'sandstone' ||
+          state.activeObjectTool === 'limestone' ||
+          state.activeObjectTool === 'quartz'
+        ) {
+          ctx.fillStyle = strokeColor.replace(/[\d.]+\)$/, '0.24)');
+          ctx.fill();
+        }
         ctx.stroke();
 
         // Bei Rehen Pfeilspitze am Linienende (Kopf-Richtung) anzeigen
@@ -377,6 +388,16 @@ export class EditOverlay {
         return 'rgba(255, 128, 186, 0.88)';
       case 'daisy':
         return 'rgba(248, 252, 255, 0.9)';
+      case 'granite':
+        return 'rgba(165, 178, 186, 0.9)';
+      case 'basalt':
+        return 'rgba(110, 124, 140, 0.92)';
+      case 'sandstone':
+        return 'rgba(226, 168, 108, 0.9)';
+      case 'limestone':
+        return 'rgba(232, 226, 212, 0.92)';
+      case 'quartz':
+        return 'rgba(210, 236, 255, 0.92)';
       case 'owl':
         return 'rgba(255, 214, 112, 0.9)';
       case 'sparrow':

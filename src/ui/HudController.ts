@@ -76,6 +76,7 @@ const CATEGORY_OPTIONS: Array<{
   { id: 'animals', label: '🐾 Tiere', clearLabel: 'Tiere leeren' },
   { id: 'mushrooms', label: '🍄 Pilze', clearLabel: 'Pilze leeren' },
   { id: 'plants', label: '🌿 Pflanzen', clearLabel: 'Pflanzen leeren' },
+  { id: 'stones', label: '🪨 Steine', clearLabel: 'Steine leeren' },
   { id: 'magic', label: '💫 Magie', clearLabel: 'Magie leeren' }
 ];
 
@@ -227,12 +228,13 @@ export class HudController {
       windWrap.appendChild(windSlider);
       actionsPanel.appendChild(windWrap);
 
+      const currentMood = MOOD_OPTIONS.find((m) => m.id === state.sky.mood) ?? MOOD_OPTIONS[0];
       actionsPanel.appendChild(
         this.createBtn(
-          state.sky.body === 'moon' ? '☀️' : '🌙',
+          currentMood.icon,
           'icon-only',
           () => this.actions.onQuickToggleDayNight(),
-          state.sky.body === 'moon' ? 'Auf Sonne / Tag umschalten' : 'Auf Mond / Nacht umschalten'
+          `Tageszeit wechseln (aktuell: ${currentMood.label})`
         )
       );
       actionsPanel.appendChild(
@@ -261,12 +263,13 @@ export class HudController {
       const compactBar = document.createElement('div');
       compactBar.className = 'glass-panel view-menu-compact';
 
+      const currentMood = MOOD_OPTIONS.find((m) => m.id === state.sky.mood) ?? MOOD_OPTIONS[0];
       compactBar.appendChild(
         this.createBtn(
-          state.sky.body === 'moon' ? '☀️' : '🌙',
+          currentMood.icon,
           'icon-only',
           () => this.actions.onQuickToggleDayNight(),
-          state.sky.body === 'moon' ? 'Auf Sonne / Tag umschalten' : 'Auf Mond / Nacht umschalten'
+          `Tageszeit wechseln (aktuell: ${currentMood.label})`
         )
       );
       compactBar.appendChild(
@@ -310,9 +313,10 @@ export class HudController {
         );
         grid.appendChild(
           this.createBtn(
-            state.sky.body === 'moon' ? '☀️ Tag' : '🌙 Nacht',
+            `${currentMood.icon} Tageszeit`,
             '',
-            () => this.actions.onQuickToggleDayNight()
+            () => this.actions.onQuickToggleDayNight(),
+            `Nächste Tageszeit (aktuell: ${currentMood.label})`
           )
         );
         grid.appendChild(

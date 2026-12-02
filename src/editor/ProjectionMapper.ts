@@ -35,6 +35,15 @@ export interface VolumeZoneHit {
   radiusZ: number;
 }
 
+export interface StoneShapeHit {
+  position: THREE.Vector3;
+  radiusX: number;
+  radiusY: number;
+  radiusZ: number;
+  rotY: number;
+  profile?: number[];
+}
+
 export interface SkySphericalCoord {
   azimuth: number;
   elevation: number;
@@ -452,6 +461,146 @@ export function mapStrokeToVolumeZone(
   const rz = Math.max(1.2, (rx + ry) * 0.55);
 
   return { center, radiusX: rx, radiusY: ry, radiusZ: rz };
+}
+
+/**
+ * Konvertiert eine auf den Boden gemalte 2D-Fläche/Silhouette in Position, Maße und
+ * 8-Sektoren-Profil eines 3D-Steins (wie beim Baum: flach, hoch, rund oder unregelmäßig).
+ */
+export function mapStrokeToStoneShape(
+  stroke: ScreenPoint[],
+  groundMesh: THREE.Object3D,
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+  editAngleRad: number,
+  getGroundHeight?: (x: number, z: number) => number
+): StoneShapeHit | null {
+  if (stroke.length === 0) return null;
+
+  // Untersten Bereich der gezeichneten Form (größtes screen.y) als Boden-Anker bestimmen
+  let maxScreenY = -Infinity;
+  for (const p of stroke) {
+    if (p.y > maxScreenY) maxScreenY = p.y;
+  }
+  const bottomPts = stroke.filter((p) => p.y >= maxScreenY - 18);
+  let anchorScreenX = 0;
+  for (const p of bottomPts) anchorScreenX += p.x;
+  anchorScreenX /= Math.max(1, bottomPts.length);
+
+  ndcVec.copy(screenToNdc({ x: anchorScreenX, y: maxScreenY }, width, height));
+  raycaster.setFromCamera(ndcVec, camera);
+  const hits = raycaster.intersectObject(groundMesh, true);
+  if (hits.length === 0) return null;
+
+  const baseWorld = hits[0].point.clone();
+
+  // Kurzer Einzeltipp -> hübscher mittelgroßer Waldstein
+  if (stroke.length < 4) {
+    return {
+      position: new THREE.Vector3(baseWorld.x, baseWorld.y - 0.04, baseWorld.z),
+      radiusX: 0.46,
+      radiusY: 0.32,
+      radiusZ: 0.42,
+      rotY: editAngleRad
+    };
+  }
+
+  // Vertikale Zeichenebene durch baseWorld senkrecht zur Edit-Kamera aufspannen
+  const planeNorm = new THREE.Vector3(Math.sin(editAngleRad), 0, Math.cos(editAngleRad)).normalize();
+  const rightAxis = new THREE.Vector3(Math.cos(editAngleRad), 0, -Math.sin(editAngleRad)).normalize();
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(planeNorm, baseWorld);
+
+  const localPts: Array<{ u: number; v: number }> = [];
+  const planeHit = new THREE.Vector3();
+  for (const sp of stroke) {
+    ndcVec.copy(screenToNdc(sp, width, height));
+    raycaster.setFromCamera(ndcVec, camera);
+    if (raycaster.ray.intersectPlane(plane, planeHit)) {
+      const rel = planeHit.clone().sub(baseWorld);
+      localPts.push({ u: rel.dot(rightAxis), v: rel.y });
+    }
+  }
+
+  if (localPts.length < 2) {
+    return {
+      position: new THREE.Vector3(baseWorld.x, baseWorld.y - 0.04, baseWorld.z),
+      radiusX: 0.46,
+      radiusY: 0.32,
+      radiusZ: 0.42,
+      rotY: editAngleRad
+    };
+  }
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const p of localPts) {
+    if (p.u < minU) minU = p.u;
+    if (p.u > maxU) maxU = p.u;
+    if (p.v < minV) minV = p.v;
+    if (p.v > maxV) maxV = p.v;
+  }
+
+  const spanW = maxU - minU;
+  const spanH = maxV - minV;
+  const centerU = (minU + maxU) * 0.5;
+  const centerV = (minV + maxV) * 0.5;
+
+  // Horizontale Mitte der gezeichneten Form genau auf den Boden setzen
+  const pos = baseWorld.clone().addScaledVector(rightAxis, centerU);
+  if (getGroundHeight) {
+    pos.y = getGroundHeight(pos.x, pos.z) - 0.04;
+  } else {
+    pos.y = baseWorld.y - 0.04;
+  }
+
+  if (Math.hypot(spanW, spanH) < 0.25) {
+    return {
+      position: pos,
+      radiusX: 0.44,
+      radiusY: 0.3,
+      radiusZ: 0.4,
+      rotY: editAngleRad
+    };
+  }
+
+  const radiusX = THREE.MathUtils.clamp(spanW * 0.52, 0.26, 2.8);
+  const radiusY = THREE.MathUtils.clamp(Math.max(spanH * 0.54, spanW * 0.16), 0.18, 2.5);
+  const radiusZ = THREE.MathUtils.clamp(radiusX * 0.68 + radiusY * 0.32, 0.24, 2.2);
+
+  // 8-Sektoren-Silhouettenprofil aus den gezeichneten Punkten berechnen
+  const sectorMax = new Array<number>(8).fill(0);
+  const sectorHas = new Array<boolean>(8).fill(false);
+  for (const p of localPts) {
+    const nu = (p.u - centerU) / Math.max(0.15, radiusX);
+    const nv = (p.v - centerV) / Math.max(0.15, radiusY);
+    const r = Math.hypot(nu, nv);
+    const ang = Math.atan2(nv, nu);
+    const bin = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * 8) % 8;
+    if (r > sectorMax[bin]) {
+      sectorMax[bin] = r;
+      sectorHas[bin] = true;
+    }
+  }
+
+  // Fehlende Sektoren sanft mit Nachbarn / 1.0 interpolieren & harmonisch begrenzen
+  const profile = sectorMax.map((val, idx) => {
+    if (sectorHas[idx]) return THREE.MathUtils.clamp(val, 0.7, 1.32);
+    const prev = sectorHas[(idx + 7) % 8] ? sectorMax[(idx + 7) % 8] : 1.0;
+    const next = sectorHas[(idx + 1) % 8] ? sectorMax[(idx + 1) % 8] : 1.0;
+    return THREE.MathUtils.clamp((prev + next) * 0.5, 0.78, 1.2);
+  });
+
+  return {
+    position: pos,
+    radiusX,
+    radiusY,
+    radiusZ,
+    rotY: editAngleRad,
+    profile
+  };
 }
 
 /**

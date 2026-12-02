@@ -17,6 +17,13 @@ import {
 import { OwlPlugin } from './OwlPlugin';
 import { SparrowPlugin } from './SparrowPlugin';
 import { SquirrelPlugin } from './SquirrelPlugin';
+import {
+  BasaltPlugin,
+  GranitePlugin,
+  LimestonePlugin,
+  QuartzPlugin,
+  SandstonePlugin
+} from './StonePlugins';
 import { TreeMushroomPlugin } from './TreeMushroomPlugin';
 
 /**
@@ -44,6 +51,12 @@ export function createDefaultObjectRegistry(): ObjectRegistry {
   registry.register(SunflowerPlugin);
   registry.register(TulipPlugin);
   registry.register(DaisyPlugin);
+  // Steine
+  registry.register(GranitePlugin);
+  registry.register(BasaltPlugin);
+  registry.register(SandstonePlugin);
+  registry.register(LimestonePlugin);
+  registry.register(QuartzPlugin);
   // Magie
   registry.register(FireflyPlugin);
   return registry;

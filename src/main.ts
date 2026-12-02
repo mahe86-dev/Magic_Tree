@@ -15,6 +15,7 @@ import { EditOverlay } from './editor/EditOverlay';
 import {
   mapScreenToSkySpherical,
   mapStrokeToLianaPlacement,
+  mapStrokeToStoneShape,
   mapStrokeToSurfaceHits,
   mapStrokeToVolumeZone,
   mapTapToPerchPoint,
@@ -35,6 +36,7 @@ import type { SnowUniform } from './environment/snowShader';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
+import { createDefaultClearingStonePayloads } from './objects/plugins/StonePlugins';
 import type { PlacementPayload } from './objects/types';
 import { createPresetSketch } from './tree/species';
 import { generateTreeFromSketch } from './tree/TreeGenerator';
@@ -55,6 +57,7 @@ const CATEGORY_TOAST_LABELS: Record<BaukastenFilterCategory, string> = {
   animals: 'Alle Tiere',
   mushrooms: 'Alle Pilze',
   plants: 'Alle Pflanzen',
+  stones: 'Alle Steine',
   magic: 'Alle Magie-Effekte'
 };
 
@@ -94,6 +97,15 @@ function bootstrap(): void {
     snowUniform
   });
 
+  const spawnDefaultClearingStones = (): void => {
+    const defaults = createDefaultClearingStonePayloads((x, z) =>
+      groundClearing.getHeightAt(x, z)
+    );
+    for (const item of defaults) {
+      objectManager.spawnFromPlacement(item.pluginId, item.payload, item.seed);
+    }
+  };
+
   const persistScene = (): void => {
     const payload: SerializedScene = {
       version: 1,
@@ -102,7 +114,8 @@ function bootstrap(): void {
       sketch: currentSketch,
       sky: state.sky,
       windStrength: state.windStrength,
-      objects: objectManager.serialize()
+      objects: objectManager.serialize(),
+      stonesManaged: true
     };
     state.saveToStorage(payload);
   };
@@ -112,7 +125,20 @@ function bootstrap(): void {
     return objectManager.getCountByCategory(state.objectCategory);
   };
 
+  const syncGrassWithStones = (): void => {
+    const stones = objectManager.getInstancesByCategory('stones');
+    const footprints = stones.map((inst) => ({
+      x: Number(inst.data.x ?? inst.anchorPosition.x),
+      z: Number(inst.data.z ?? inst.anchorPosition.z),
+      radiusX: Number(inst.data.radiusX ?? 0.5),
+      radiusZ: Number(inst.data.radiusZ ?? 0.5),
+      rotY: Number(inst.data.rotY ?? 0)
+    }));
+    groundClearing.updateStoneFootprints(footprints);
+  };
+
   const syncObjectMeta = (): void => {
+    syncGrassWithStones();
     state.objectCount = objectManager.getCount();
     state.activeCategoryCount = computeCategoryCount();
     state.canUndo = state.objectCount > 0;
@@ -230,7 +256,11 @@ function bootstrap(): void {
             : GROUND_ONLY_PLUGIN_IDS.has(plugin.id)
               ? [groundClearing.groundMesh]
               : plugin.id === 'moss'
-                ? [currentTree.barkMesh, groundClearing.groundMesh, ...groundClearing.stoneMeshes]
+                ? [
+                    currentTree.barkMesh,
+                    groundClearing.groundMesh,
+                    ...objectManager.getObjectsByCategory('stones')
+                  ]
                 : [currentTree.barkMesh, groundClearing.groundMesh];
         payload.surfaceHits = mapStrokeToSurfaceHits(
           stroke,
@@ -238,6 +268,16 @@ function bootstrap(): void {
           camera,
           width,
           height
+        );
+      } else if (plugin.placementMode === 'ground-shape') {
+        payload.stoneShape = mapStrokeToStoneShape(
+          stroke,
+          groundClearing.groundMesh,
+          camera,
+          width,
+          height,
+          sceneManager.getEditAngleRad(),
+          (x, z) => groundClearing.getHeightAt(x, z)
         );
       } else if (plugin.placementMode === 'branch-perch' || plugin.placementMode === 'tree-roam') {
         const tap = stroke[Math.floor(stroke.length / 2)];
@@ -412,6 +452,8 @@ function bootstrap(): void {
       if (!confirmed) return;
 
       objectManager.clear();
+      // Default-Steine der Lichtung bleiben beim Baumwechsel als harmonisches Grundbild erhalten!
+      spawnDefaultClearingStones();
       state.sky.clouds = [];
       state.sky.mist = [];
       state.sky.rainbows = [];
@@ -622,16 +664,21 @@ function bootstrap(): void {
     },
 
     onQuickToggleDayNight() {
-      if (state.sky.body === 'moon') {
-        state.sky.body = 'sun';
-        state.sky.mood = 'twilight';
-      } else {
-        state.sky.body = 'moon';
-        state.sky.mood = 'moonlit';
-      }
+      const cycle: Array<{ mood: SkyMood; body: 'moon' | 'sun'; label: string }> = [
+        { mood: 'moonlit', body: 'moon', label: '🌙 Mondnacht' },
+        { mood: 'dawn', body: 'sun', label: '🌤️ Morgenlicht' },
+        { mood: 'day', body: 'sun', label: '☀️ Märchen-Tag' },
+        { mood: 'twilight', body: 'sun', label: '🌅 Dämmerung' }
+      ];
+      const idx = cycle.findIndex((step) => step.mood === state.sky.mood);
+      const next = cycle[(idx + 1) % cycle.length];
+
+      state.sky.mood = next.mood;
+      state.sky.body = next.body;
       state.emit();
-      applySkyAndClouds(false, false);
+      applySkyAndClouds(false, false, false, false);
       persistScene();
+      hud.showToast(next.label);
     },
 
     onTakeScreenshot() {
@@ -651,7 +698,8 @@ function bootstrap(): void {
         sketch: currentSketch,
         sky: state.sky,
         windStrength: state.windStrength,
-        objects: objectManager.serialize()
+        objects: objectManager.serialize(),
+        stonesManaged: true
       };
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -696,6 +744,11 @@ function bootstrap(): void {
     applySkyAndClouds(true, true, true, true);
     rebuildTree(state.species, currentSketch, state.treeSeed);
     objectManager.loadSerialized(saved.objects ?? []);
+    // Abwärtskompatibilität: ältere gespeicherte Szenen erhalten einmalig die harmonischen Default-Steine
+    if (!saved.stonesManaged && objectManager.getCountByCategory('stones') === 0) {
+      spawnDefaultClearingStones();
+    }
+    syncGrassWithStones();
     state.objectCount = objectManager.getCount();
     state.activeCategoryCount = computeCategoryCount();
     state.canUndo = state.objectCount > 0;
@@ -715,6 +768,7 @@ function bootstrap(): void {
     currentSketch = createPresetSketch('oak');
     editOverlay.setSketch(currentSketch);
     rebuildTree('oak', currentSketch, state.treeSeed);
+    spawnDefaultClearingStones();
     spawnEnchantedStarterObjects(currentTree, objectManager, groundClearing);
     syncObjectMeta();
   }
