@@ -48,6 +48,8 @@ const GROUND_ONLY_PLUGIN_IDS = new Set([
   'sunflower',
   'tulip',
   'daisy',
+  'rabbit',
+  'badger',
   'fawn',
   'doe',
   'stag'

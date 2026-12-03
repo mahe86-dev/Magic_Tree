@@ -228,8 +228,10 @@ export class EditOverlay {
         }
         ctx.stroke();
 
-        // Bei Rehen Pfeilspitze am Linienende (Kopf-Richtung) anzeigen
+        // Bei Rehen, Hasen & Dachs Pfeilspitze am Linienende (Kopf-Richtung) anzeigen
         if (
+          state.activeObjectTool === 'rabbit' ||
+          state.activeObjectTool === 'badger' ||
           state.activeObjectTool === 'fawn' ||
           state.activeObjectTool === 'doe' ||
           state.activeObjectTool === 'stag'
@@ -404,6 +406,10 @@ export class EditOverlay {
         return 'rgba(164, 220, 255, 0.9)';
       case 'squirrel':
         return 'rgba(240, 136, 72, 0.92)';
+      case 'rabbit':
+        return 'rgba(235, 206, 174, 0.94)';
+      case 'badger':
+        return 'rgba(220, 226, 234, 0.94)';
       case 'fawn':
       case 'doe':
       case 'stag':

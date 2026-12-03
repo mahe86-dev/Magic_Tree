@@ -1,4 +1,5 @@
 import { ObjectRegistry } from '../ObjectRegistry';
+import { BadgerPlugin } from './BadgerPlugin';
 import { DoePlugin, FawnPlugin, StagPlugin } from './DeerPlugins';
 import { FireflyPlugin } from './FireflyPlugin';
 import {
@@ -15,6 +16,7 @@ import {
   PorciniPlugin
 } from './MushroomPlugin';
 import { OwlPlugin } from './OwlPlugin';
+import { RabbitPlugin } from './RabbitPlugin';
 import { SparrowPlugin } from './SparrowPlugin';
 import { SquirrelPlugin } from './SquirrelPlugin';
 import {
@@ -36,6 +38,8 @@ export function createDefaultObjectRegistry(): ObjectRegistry {
   registry.register(OwlPlugin);
   registry.register(SparrowPlugin);
   registry.register(SquirrelPlugin);
+  registry.register(RabbitPlugin);
+  registry.register(BadgerPlugin);
   registry.register(FawnPlugin);
   registry.register(DoePlugin);
   registry.register(StagPlugin);

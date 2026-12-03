@@ -6,7 +6,7 @@ Eine rein code-basierte 3D-Web-App (Vite + TypeScript + Three.js) ohne externe T
 - **2D → 3D Baum-Editor:** Groben Kronen-Umriss sowie beliebig viele Stamm- & Hauptast-Linien zeichnen und automatisch ein passendes 3D-Baummodell erzeugen.
 - **4 Baumarten:** Alte Märchen-Eiche, Trauerweide (mit im Wind wehenden Zweigvorhängen), Kiefer/Tanne und Birke (mit prozeduraler Birkenrinde).
 - **Modularer Baukasten (gruppiert & leicht erweiterbar):**
-  - **Tiere:** Eule (Blinzeln & Kopfdrehen), Spatzen (Ast-zu-Ast-Flug), Eichhörnchen (Schwanzwippen, Knabbern, Äste entlanglaufen & Hüpfen), Rehkitz (mit weißen Bambi-Punkten), Reh (♀) und Hirsch (♂ mit Geweih)
+  - **Tiere:** Eule (Blinzeln & Kopfdrehen), Spatzen (Ast-zu-Ast-Flug), Eichhörnchen (Schwanzwippen, Knabbern, Äste entlanglaufen & Hüpfen), Hase (Richtungspfeil-Ausrichtung, Kopfbewegen & Männchen-Machen), Dachs (Richtungspfeil-Ausrichtung, Körper- & Kopfdrehen beim Herumschnüffeln), Rehkitz (mit weißen Bambi-Punkten), Reh (♀) und Hirsch (♂ mit Geweih)
   - **Pilze:** Fliegenpilz, Pfifferling, Steinpilz, Baumpilz
   - **Pflanzen:** Lianen (hängend oder als Girlandenbögen zwischen Ästen), feines Moos (auf Baum, Boden & Steinen), Glockenblume, Sonnenblume, Märchen-Tulpe, Margerite
   - **Steine:** Granit, Basalt, Sandstein, Kalkstein und Quarz-Fels (Größe & Form frei über die gezeichnete Fläche modellierbar, inkl. Schnee- & Moosbewuchs)

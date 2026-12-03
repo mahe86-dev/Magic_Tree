@@ -6,12 +6,14 @@ import { createDefaultObjectRegistry } from '../src/objects/plugins';
 import type { SceneObjectPlugin } from '../src/objects/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
-  it('enthält alle 22 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
+  it('enthält alle 24 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
     const registry = createDefaultObjectRegistry();
     expect(registry.getByCategory('animals').map((p) => p.id)).toEqual([
       'owl',
       'sparrow',
       'squirrel',
+      'rabbit',
+      'badger',
       'fawn',
       'doe',
       'stag'
@@ -135,6 +137,20 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     expect(stag).not.toBeNull();
     // Richtung +X entspricht atan2(2, 0) = +PI/2
     expect(stag!.object3D.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+
+    // Hase & Dachs nutzen dieselbe Ausrichtung (Start=Schwanz -> Ende=Kopf) und animieren sauber
+    const rabbit = manager.spawnFromPlacement('rabbit', { surfaceHits: [tailHit, headHit] }, 77);
+    expect(rabbit).not.toBeNull();
+    expect(rabbit!.object3D.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+
+    const badger = manager.spawnFromPlacement('badger', { surfaceHits: [tailHit, headHit] }, 88);
+    expect(badger).not.toBeNull();
+    expect(badger!.object3D.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+
+    for (let step = 0; step < 80; step++) {
+      manager.update(0.15, step * 0.15);
+    }
+
     manager.clear();
   });
 
