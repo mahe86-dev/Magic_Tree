@@ -6,7 +6,7 @@ import { createDefaultObjectRegistry } from '../src/objects/plugins';
 import type { SceneObjectPlugin } from '../src/objects/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
-  it('enthält alle 25 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
+  it('enthält alle 26 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
     const registry = createDefaultObjectRegistry();
     expect(registry.getByCategory('animals').map((p) => p.id)).toEqual([
       'owl',
@@ -27,6 +27,7 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     ]);
     expect(registry.getByCategory('plants').map((p) => p.id)).toEqual([
       'liana',
+      'ivy',
       'moss',
       'bluebell',
       'sunflower',
@@ -91,6 +92,21 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     expect(removed).toBe(2);
     expect(manager.getCountByCategory('stones')).toBe(0);
     expect(manager.getCountByCategory('plants')).toBe(1);
+
+    // Efeu rankt über Steine / Oberflächen und lässt sich sauber serialisieren
+    const ivy = manager.spawnFromPlacement('ivy', {
+      surfaceHits: [
+        { position: new THREE.Vector3(-2.5, 0.2, 1.5), normal: new THREE.Vector3(0, 0.5, 0.86) },
+        { position: new THREE.Vector3(-2.2, 0.55, 1.55), normal: new THREE.Vector3(0.1, 0.8, 0.58) },
+        { position: new THREE.Vector3(-1.8, 0.72, 1.45), normal: new THREE.Vector3(0.2, 0.95, 0.22) }
+      ]
+    });
+    expect(ivy).not.toBeNull();
+    expect(ivy!.object3D.children.length).toBeGreaterThanOrEqual(2);
+    const serializedIvy = manager.serialize();
+    manager.loadSerialized(serializedIvy);
+    expect(manager.getCountByCategory('plants')).toBe(2);
+
     manager.clear();
   });
 

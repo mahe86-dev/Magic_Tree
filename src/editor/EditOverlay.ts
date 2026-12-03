@@ -373,6 +373,8 @@ export class EditOverlay {
     switch (toolId) {
       case 'liana':
         return 'rgba(92, 232, 136, 0.85)';
+      case 'ivy':
+        return 'rgba(62, 194, 96, 0.92)';
       case 'moss':
         return 'rgba(128, 240, 112, 0.82)';
       case 'mushroom':

@@ -224,6 +224,8 @@ function createBergkristallGeometry(radius = 0.068, shaftHeight = 0.19, tipHeigh
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geom.computeVertexNormals();
+  geom.computeBoundingBox();
+  geom.computeBoundingSphere();
   return geom;
 }
 
@@ -341,6 +343,8 @@ function createSculptedStoneGeometry(
   }
 
   geom.computeVertexNormals();
+  geom.computeBoundingBox();
+  geom.computeBoundingSphere();
   return geom;
 }
 

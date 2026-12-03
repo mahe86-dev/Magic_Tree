@@ -269,15 +269,17 @@ function bootstrap(): void {
         const targets =
           plugin.id === 'tree-mushroom'
             ? [currentTree.barkMesh]
-            : GROUND_ONLY_PLUGIN_IDS.has(plugin.id)
-              ? [groundClearing.groundMesh]
-              : plugin.id === 'moss'
-                ? [
-                    currentTree.barkMesh,
-                    groundClearing.groundMesh,
-                    ...objectManager.getObjectsByCategory('stones')
-                  ]
-                : [currentTree.barkMesh, groundClearing.groundMesh];
+            : plugin.id === 'ivy'
+              ? [currentTree.barkMesh, ...objectManager.getObjectsByCategory('stones')]
+              : GROUND_ONLY_PLUGIN_IDS.has(plugin.id)
+                ? [groundClearing.groundMesh]
+                : plugin.id === 'moss'
+                  ? [
+                      currentTree.barkMesh,
+                      groundClearing.groundMesh,
+                      ...objectManager.getObjectsByCategory('stones')
+                    ]
+                  : [currentTree.barkMesh, groundClearing.groundMesh];
         payload.surfaceHits = mapStrokeToSurfaceHits(
           stroke,
           targets,

@@ -5,10 +5,15 @@ import {
   mapStrokeToBranchAnchors,
   mapStrokeToLianaPlacement,
   mapStrokeToStoneShape,
+  mapStrokeToSurfaceHits,
   mapTapToPerchPoint,
   projectWorldToScreen,
   screenToTree2D
 } from '../src/editor/ProjectionMapper';
+import { WindSystem } from '../src/core/WindSystem';
+import { SceneObjectManager } from '../src/objects/ObjectRegistry';
+import { createDefaultObjectRegistry } from '../src/objects/plugins';
+import { createDefaultClearingStonePayloads } from '../src/objects/plugins/StonePlugins';
 import { createPresetSketch } from '../src/tree/species';
 import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
 
@@ -149,5 +154,55 @@ describe('ProjectionMapper', () => {
 
     ground.geometry.dispose();
     (ground.material as THREE.Material).dispose();
+  });
+
+  it('trifft Standard-Steine per Raycast im Edit-Mode sauber für Efeu & Moos', () => {
+    const cam = makeEditCamera();
+    const scene = new THREE.Scene();
+    const registry = createDefaultObjectRegistry();
+    const manager = new SceneObjectManager(scene, registry, {
+      getSkeleton: () => null,
+      wind: new WindSystem(),
+      isNight: () => false
+    });
+
+    const defaults = createDefaultClearingStonePayloads(() => 0);
+    for (const d of defaults) {
+      manager.spawnFromPlacement(d.pluginId, d.payload, d.seed);
+    }
+    scene.updateMatrixWorld(true);
+
+    const stones = manager.getObjectsByCategory('stones');
+    expect(stones.length).toBe(11);
+
+    // Jeden im Bild sichtbaren Stein anprojizieren und per mapStrokeToSurfaceHits + IvyPlugin treffen!
+    let visibleCount = 0;
+    let hitCount = 0;
+    let ivyCount = 0;
+    const tree = generateTreeFromSketch('oak', createPresetSketch('oak'), 42);
+    const managerWithTree = new SceneObjectManager(scene, registry, {
+      getSkeleton: () => tree.skeleton,
+      wind: new WindSystem(),
+      isNight: () => false
+    });
+    for (const stone of stones) {
+      const targetPt = stone.position.clone().add(new THREE.Vector3(0, 0.25, 0));
+      const sp = projectWorldToScreen(targetPt, cam, width, height);
+      if (sp.x >= 20 && sp.x <= width - 20 && sp.y >= 20 && sp.y <= height - 20) {
+        visibleCount++;
+        const hits = mapStrokeToSurfaceHits([sp], [tree.barkMesh, ...stones], cam, width, height);
+        if (hits.length > 0) {
+          hitCount++;
+          const created = managerWithTree.spawnFromPlacement('ivy', { surfaceHits: hits }, 123);
+          if (created) ivyCount++;
+        }
+      }
+    }
+    expect(visibleCount).toBeGreaterThan(3);
+    expect(hitCount).toBe(visibleCount);
+    expect(ivyCount).toBe(visibleCount);
+    tree.dispose();
+    managerWithTree.clear();
+    manager.clear();
   });
 });

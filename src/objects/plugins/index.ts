@@ -8,6 +8,7 @@ import {
   SunflowerPlugin,
   TulipPlugin
 } from './FlowerPlugins';
+import { IvyPlugin } from './IvyPlugin';
 import { LianaPlugin } from './LianaPlugin';
 import { MolePlugin } from './MolePlugin';
 import { MossPlugin } from './MossPlugin';
@@ -52,6 +53,7 @@ export function createDefaultObjectRegistry(): ObjectRegistry {
   registry.register(TreeMushroomPlugin);
   // Pflanzen
   registry.register(LianaPlugin);
+  registry.register(IvyPlugin);
   registry.register(MossPlugin);
   registry.register(BluebellPlugin);
   registry.register(SunflowerPlugin);

@@ -8,7 +8,7 @@ Eine rein code-basierte 3D-Web-App (Vite + TypeScript + Three.js) ohne externe T
 - **Modularer Baukasten (gruppiert & leicht erweiterbar):**
   - **Tiere:** Eule (Blinzeln & Kopfdrehen), Spatzen (Ast-zu-Ast-Flug), Eichhörnchen (Schwanzwippen, Knabbern, Äste entlanglaufen & Hüpfen), Hase (Richtungspfeil-Ausrichtung, Kopfbewegen & Männchen-Machen), Dachs (Richtungspfeil-Ausrichtung, Körper- & Kopfdrehen beim Herumschnüffeln), Maulwurf (Erdhügelchen mit herausschauendem & sich umschauendem Maulwurf), Rehkitz (mit weißen Bambi-Punkten), Reh (♀) und Hirsch (♂ mit Geweih)
   - **Pilze:** Fliegenpilz, Pfifferling, Steinpilz, Baumpilz
-  - **Pflanzen:** Lianen (hängend oder als Girlandenbögen zwischen Ästen), feines Moos (auf Baum, Boden & Steinen), Glockenblume, Sonnenblume, Märchen-Tulpe, Margerite
+  - **Pflanzen:** Lianen (hängend oder als Girlandenbögen zwischen Ästen), Efeu (rankt organisch an Baumstamm, Ästen & Steinen hoch), feines Moos (auf Baum, Boden & Steinen), Glockenblume, Sonnenblume, Märchen-Tulpe, Margerite
   - **Steine:** Granit, Basalt, Sandstein, Kalkstein und Quarz-Fels (Größe & Form frei über die gezeichnete Fläche modellierbar, inkl. Schnee- & Moosbewuchs)
   - **Magie:** Leuchtende Glühwürmchen-Schwärme
 - **Himmel, Wetter & Effekte (5 Kategorien):** *Himmelskörper* (Sonne/Mond mit dynamischem 3D-Licht), *Tageszeit* (Mondnacht, Dämmerung, Morgenlicht, Märchen-Tag), *Wetter* (Regen & Schnee inkl. sanft verschneiter Landschaft), *Bewölkung* (Wolken & Nebelschwaden) sowie *Effekte* (Regenbögen & tanzende Nordlichter in 4 wählbaren Farbgebungen).
