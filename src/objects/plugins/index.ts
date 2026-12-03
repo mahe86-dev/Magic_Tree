@@ -9,6 +9,7 @@ import {
   TulipPlugin
 } from './FlowerPlugins';
 import { LianaPlugin } from './LianaPlugin';
+import { MolePlugin } from './MolePlugin';
 import { MossPlugin } from './MossPlugin';
 import {
   ChanterellePlugin,
@@ -40,6 +41,7 @@ export function createDefaultObjectRegistry(): ObjectRegistry {
   registry.register(SquirrelPlugin);
   registry.register(RabbitPlugin);
   registry.register(BadgerPlugin);
+  registry.register(MolePlugin);
   registry.register(FawnPlugin);
   registry.register(DoePlugin);
   registry.register(StagPlugin);

@@ -50,6 +50,7 @@ const GROUND_ONLY_PLUGIN_IDS = new Set([
   'daisy',
   'rabbit',
   'badger',
+  'mole',
   'fawn',
   'doe',
   'stag'
@@ -136,6 +137,19 @@ function bootstrap(): void {
       radiusZ: Number(inst.data.radiusZ ?? 0.5),
       rotY: Number(inst.data.rotY ?? 0)
     }));
+    // Auch unter Maulwurfshügeln Grashalme sauber ausblenden
+    const animals = objectManager.getInstancesByCategory('animals');
+    for (const inst of animals) {
+      if (inst.pluginId !== 'mole') continue;
+      const r = Number(inst.data.moundRadius ?? 0.48);
+      footprints.push({
+        x: Number(inst.data.x ?? inst.anchorPosition.x),
+        z: Number(inst.data.z ?? inst.anchorPosition.z),
+        radiusX: r,
+        radiusZ: r,
+        rotY: 0
+      });
+    }
     groundClearing.updateStoneFootprints(footprints);
   };
 

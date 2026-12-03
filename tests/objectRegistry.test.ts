@@ -6,7 +6,7 @@ import { createDefaultObjectRegistry } from '../src/objects/plugins';
 import type { SceneObjectPlugin } from '../src/objects/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
-  it('enthält alle 24 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
+  it('enthält alle 25 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
     const registry = createDefaultObjectRegistry();
     expect(registry.getByCategory('animals').map((p) => p.id)).toEqual([
       'owl',
@@ -14,6 +14,7 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
       'squirrel',
       'rabbit',
       'badger',
+      'mole',
       'fawn',
       'doe',
       'stag'
@@ -146,6 +147,10 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     const badger = manager.spawnFromPlacement('badger', { surfaceHits: [tailHit, headHit] }, 88);
     expect(badger).not.toBeNull();
     expect(badger!.object3D.rotation.y).toBeCloseTo(Math.PI / 2, 3);
+
+    const mole = manager.spawnFromPlacement('mole', { surfaceHits: [tailHit, headHit] }, 99);
+    expect(mole).not.toBeNull();
+    expect(mole!.object3D.rotation.y).toBeCloseTo(Math.PI / 2, 3);
 
     for (let step = 0; step < 80; step++) {
       manager.update(0.15, step * 0.15);
