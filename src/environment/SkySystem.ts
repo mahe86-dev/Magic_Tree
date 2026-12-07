@@ -270,6 +270,7 @@ export class SkySystem {
       azimuth: this.azimuth,
       elevation: this.elevation,
       clouds: [],
+      stormClouds: [],
       mist: [],
       rainbows: [],
       auroras: [],

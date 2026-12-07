@@ -1,5 +1,6 @@
 import './ui/styles.css';
 import * as THREE from 'three';
+import { AudioEngine } from './audio/AudioEngine';
 import {
   AppState,
   type AuroraPaletteId,
@@ -33,6 +34,7 @@ import { MIST_SPHERE_RADIUS, MistSystem } from './environment/MistSystem';
 import { RAINBOW_SPHERE_RADIUS, RainbowSystem } from './environment/RainbowSystem';
 import { SkySystem } from './environment/SkySystem';
 import type { SnowUniform } from './environment/snowShader';
+import { StormCloudSystem } from './environment/StormCloudSystem';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
@@ -75,10 +77,15 @@ function bootstrap(): void {
 
   const state = new AppState();
   const wind = new WindSystem();
+  const audioEngine = new AudioEngine(state.soundVolume, './');
+  let lastNonZeroVolume = state.soundVolume > 0.04 ? state.soundVolume : 0.15;
   const snowUniform: SnowUniform = { value: 0 };
   const sceneManager = new SceneManager(webglCanvas);
   const skySystem = new SkySystem(sceneManager.scene);
   const cloudSystem = new CloudSystem(sceneManager.scene);
+  const stormCloudSystem = new StormCloudSystem(sceneManager.scene, (pan) =>
+    audioEngine.triggerDistantThunder(pan)
+  );
   const mistSystem = new MistSystem(sceneManager.scene);
   const rainbowSystem = new RainbowSystem(sceneManager.scene);
   const auroraSystem = new AuroraSystem(sceneManager.scene);
@@ -118,6 +125,7 @@ function bootstrap(): void {
       sketch: currentSketch,
       sky: state.sky,
       windStrength: state.windStrength,
+      soundVolume: state.soundVolume,
       objects: objectManager.serialize(),
       stonesManaged: true
     };
@@ -154,8 +162,19 @@ function bootstrap(): void {
     groundClearing.updateStoneFootprints(footprints);
   };
 
+  const syncAudioContext = (): void => {
+    audioEngine.syncSceneContext({
+      activeAnimalIds: objectManager.getInstancesByCategory('animals').map((i) => i.pluginId),
+      mood: state.sky.mood,
+      weather: state.sky.weather ?? 'none',
+      windStrength: state.windStrength,
+      hasStormClouds: state.sky.stormClouds.length > 0
+    });
+  };
+
   const syncObjectMeta = (): void => {
     syncGrassWithStones();
+    syncAudioContext();
     state.objectCount = objectManager.getCount();
     state.activeCategoryCount = computeCategoryCount();
     state.canUndo = state.objectCount > 0;
@@ -167,7 +186,8 @@ function bootstrap(): void {
     rebuildClouds = false,
     rebuildMist = false,
     rebuildRainbows = false,
-    rebuildAuroras = false
+    rebuildAuroras = false,
+    rebuildStormClouds = false
   ): void => {
     const bloomStrength = skySystem.applyState(state.sky);
     sceneManager.postProcessing.setBloomStrength(bloomStrength);
@@ -176,6 +196,11 @@ function bootstrap(): void {
       cloudSystem.syncClouds(state.sky.clouds, palette);
     } else {
       cloudSystem.updatePalette(palette);
+    }
+    if (rebuildStormClouds) {
+      stormCloudSystem.syncStormClouds(state.sky.stormClouds, palette);
+    } else {
+      stormCloudSystem.updatePalette(palette);
     }
     if (rebuildMist) {
       mistSystem.syncMist(state.sky.mist, palette);
@@ -194,6 +219,7 @@ function bootstrap(): void {
     }
     weatherSystem.setWeather(state.sky.weather ?? 'none');
     groundClearing.setSnowTarget(state.sky.weather === 'snow');
+    syncAudioContext();
   };
 
   const rebuildTree = (species: TreeSpeciesId, sketch: TreeSketchData, seed: number): void => {
@@ -368,6 +394,22 @@ function bootstrap(): void {
       hud.showToast('☁️ Wolkenfeld hinzugefügt');
     },
 
+    onSkyStormCloudStrokeComplete(stroke: ScreenPoint[]) {
+      if (stroke.length < 2) return;
+      const { width, height } = editOverlay.getSize();
+      const points = stroke.map((p) =>
+        mapScreenToSkySpherical(p, sceneManager.camera, width, height, CLOUD_SPHERE_RADIUS * 0.95, 0.14)
+      );
+      state.sky.stormClouds.push({
+        id: `storm-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        points,
+        seed: Math.floor(Math.random() * 999999)
+      });
+      applySkyAndClouds(false, false, false, false, true);
+      persistScene();
+      hud.showToast('⛈️ Gewitterwolke hinzugefügt');
+    },
+
     onSkyMistStrokeComplete(stroke: ScreenPoint[]) {
       if (stroke.length < 2) return;
       const { width, height } = editOverlay.getSize();
@@ -481,11 +523,12 @@ function bootstrap(): void {
       // Default-Steine der Lichtung bleiben beim Baumwechsel als harmonisches Grundbild erhalten!
       spawnDefaultClearingStones();
       state.sky.clouds = [];
+      state.sky.stormClouds = [];
       state.sky.mist = [];
       state.sky.rainbows = [];
       state.sky.auroras = [];
       state.sky.weather = 'none';
-      applySkyAndClouds(true, true, true, true);
+      applySkyAndClouds(true, true, true, true, true);
 
       state.setSpecies(species);
       currentSketch = createPresetSketch(species);
@@ -620,7 +663,12 @@ function bootstrap(): void {
       state.skyCategory = category;
       if (category === 'celestial') {
         state.skyTool = 'celestial';
-      } else if (category === 'clouds' && state.skyTool !== 'clouds' && state.skyTool !== 'mist') {
+      } else if (
+        category === 'clouds' &&
+        state.skyTool !== 'clouds' &&
+        state.skyTool !== 'storm' &&
+        state.skyTool !== 'mist'
+      ) {
         state.skyTool = 'clouds';
       } else if (category === 'effects' && state.skyTool !== 'rainbow' && state.skyTool !== 'aurora') {
         state.skyTool = 'rainbow';
@@ -662,6 +710,7 @@ function bootstrap(): void {
       state.emit();
       weatherSystem.setWeather(weather);
       groundClearing.setSnowTarget(weather === 'snow');
+      syncAudioContext();
       persistScene();
       const label = weather === 'rain' ? '🌧️ Regen aktiviert' : weather === 'snow' ? '❄️ Schneefall aktiviert' : '✨ Klares Wetter';
       hud.showToast(label);
@@ -672,6 +721,13 @@ function bootstrap(): void {
       applySkyAndClouds(true, false, false);
       persistScene();
       hud.showToast('Wolken gelöscht');
+    },
+
+    onClearStormClouds() {
+      state.sky.stormClouds = [];
+      applySkyAndClouds(false, false, false, false, true);
+      persistScene();
+      hud.showToast('Gewitterwolken gelöscht');
     },
 
     onClearMist() {
@@ -698,6 +754,29 @@ function bootstrap(): void {
     onSetWindStrength(value) {
       state.setWindStrength(value);
       wind.setStrength(value);
+      syncAudioContext();
+      persistScene();
+    },
+
+    onSetSoundVolume(value) {
+      if (value > 0.04) lastNonZeroVolume = value;
+      state.setSoundVolume(value);
+      audioEngine.setVolume(value);
+      persistScene();
+    },
+
+    onToggleMute() {
+      if (state.soundVolume <= 0.005) {
+        const restored = Math.max(0.15, lastNonZeroVolume);
+        state.setSoundVolume(restored);
+        audioEngine.setVolume(restored);
+        hud.showToast('🔊 Ton aktiviert');
+      } else {
+        lastNonZeroVolume = state.soundVolume;
+        state.setSoundVolume(0);
+        audioEngine.setVolume(0);
+        hud.showToast('🔇 Ton deaktiviert');
+      }
       persistScene();
     },
 
@@ -737,6 +816,7 @@ function bootstrap(): void {
         sketch: currentSketch,
         sky: state.sky,
         windStrength: state.windStrength,
+        soundVolume: state.soundVolume,
         objects: objectManager.serialize(),
         stonesManaged: true
       };
@@ -767,12 +847,16 @@ function bootstrap(): void {
     state.species = saved.species ?? 'oak';
     state.foliageStyle = saved.foliageStyle === 'abstract' ? 'abstract' : 'realistic';
     state.treeSeed = saved.treeSeed ?? 1337;
-    state.windStrength = saved.windStrength ?? 0.55;
+    state.windStrength = saved.windStrength ?? 0.7;
     wind.setStrength(state.windStrength);
+    state.soundVolume = typeof saved.soundVolume === 'number' ? saved.soundVolume : 0.15;
+    if (state.soundVolume > 0.04) lastNonZeroVolume = state.soundVolume;
+    audioEngine.setVolume(state.soundVolume);
     state.sky = {
       ...state.sky,
       ...(saved.sky ?? {}),
       clouds: saved.sky?.clouds ?? [],
+      stormClouds: saved.sky?.stormClouds ?? [],
       mist: saved.sky?.mist ?? [],
       rainbows: saved.sky?.rainbows ?? [],
       auroras: saved.sky?.auroras ?? [],
@@ -781,7 +865,7 @@ function bootstrap(): void {
     currentSketch = saved.sketch ?? createPresetSketch(state.species);
 
     editOverlay.setSketch(currentSketch);
-    applySkyAndClouds(true, true, true, true);
+    applySkyAndClouds(true, true, true, true, true);
     rebuildTree(state.species, currentSketch, state.treeSeed);
     objectManager.loadSerialized(saved.objects ?? []);
     // Abwärtskompatibilität: ältere gespeicherte Szenen erhalten einmalig die harmonischen Default-Steine
@@ -789,6 +873,7 @@ function bootstrap(): void {
       spawnDefaultClearingStones();
     }
     syncGrassWithStones();
+    syncAudioContext();
     state.objectCount = objectManager.getCount();
     state.activeCategoryCount = computeCategoryCount();
     state.canUndo = state.objectCount > 0;
@@ -800,11 +885,12 @@ function bootstrap(): void {
     loadSerializedScene(saved);
   } else {
     state.sky.clouds = createDefaultClouds();
+    state.sky.stormClouds = [];
     state.sky.mist = [];
     state.sky.rainbows = [];
     state.sky.auroras = [];
     state.sky.weather = 'none';
-    applySkyAndClouds(true, true, true, true);
+    applySkyAndClouds(true, true, true, true, true);
     currentSketch = createPresetSketch('oak');
     editOverlay.setSketch(currentSketch);
     rebuildTree('oak', currentSketch, state.treeSeed);
@@ -831,6 +917,7 @@ function bootstrap(): void {
     wind.update(dt);
     skySystem.update(wind.elapsed);
     cloudSystem.update(dt, wind);
+    stormCloudSystem.update(dt, wind);
     mistSystem.update(dt, wind.elapsed, wind);
     rainbowSystem.update(wind.elapsed);
     auroraSystem.update(wind.elapsed);
@@ -838,6 +925,7 @@ function bootstrap(): void {
     groundClearing.update(dt);
     currentTree?.updateSnowVisibility?.(snowUniform.value);
     objectManager.update(dt, wind.elapsed);
+    audioEngine.update(dt, wind.elapsed);
     sceneManager.update(dt);
     sceneManager.render();
     editOverlay.render();

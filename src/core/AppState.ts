@@ -5,7 +5,7 @@ export type EditTab = 'tree' | 'objects' | 'sky';
 export type TreeBrushMode = 'canopy' | 'trunk';
 export type SkyBodyType = 'moon' | 'sun';
 export type SkyMood = 'moonlit' | 'twilight' | 'dawn' | 'day';
-export type SkyTool = 'celestial' | 'clouds' | 'mist' | 'rainbow' | 'aurora';
+export type SkyTool = 'celestial' | 'clouds' | 'storm' | 'mist' | 'rainbow' | 'aurora';
 export type SkyCategory = 'celestial' | 'mood' | 'weather' | 'clouds' | 'effects';
 export type AuroraPaletteId = 'emerald' | 'violet' | 'ice' | 'rose';
 export type WeatherType = 'none' | 'rain' | 'snow';
@@ -44,6 +44,7 @@ export interface SkyStateData {
   azimuth: number; // Radians around Y axis
   elevation: number; // Radians above horizon (0.08..1.5)
   clouds: CloudStrokeData[];
+  stormClouds: CloudStrokeData[];
   mist: MistStrokeData[];
   rainbows: RainbowData[];
   auroras: AuroraStrokeData[];
@@ -65,6 +66,7 @@ export interface SerializedScene {
   sketch: TreeSketchData;
   sky: SkyStateData;
   windStrength: number;
+  soundVolume?: number;
   objects: SerializedPlacedObject[];
   /** Markiert, dass Default-Steine bereits als Baukasten-Objekte verwaltet werden */
   stonesManaged?: boolean;
@@ -85,6 +87,7 @@ export interface AppStateSnapshot {
   auroraPalette: AuroraPaletteId;
   sky: SkyStateData;
   windStrength: number;
+  soundVolume: number;
   objectCount: number;
   activeCategoryCount: number;
   canUndo: boolean;
@@ -109,7 +112,8 @@ export class AppState {
   public skyCategory: SkyCategory = 'celestial';
   public skyTool: SkyTool = 'celestial';
   public auroraPalette: AuroraPaletteId = 'emerald';
-  public windStrength = 0.55;
+  public windStrength = 0.7;
+  public soundVolume = 0.15;
   public objectCount = 0;
   public activeCategoryCount = 0;
   public canUndo = false;
@@ -120,6 +124,7 @@ export class AppState {
     azimuth: -0.45,
     elevation: 0.56,
     clouds: [],
+    stormClouds: [],
     mist: [],
     rainbows: [],
     auroras: [],
@@ -143,11 +148,13 @@ export class AppState {
       sky: {
         ...this.sky,
         clouds: this.sky.clouds.map((c) => ({ ...c, points: [...c.points] })),
+        stormClouds: this.sky.stormClouds.map((c) => ({ ...c, points: [...c.points] })),
         mist: this.sky.mist.map((m) => ({ ...m, points: [...m.points] })),
         rainbows: this.sky.rainbows.map((r) => ({ ...r })),
         auroras: this.sky.auroras.map((a) => ({ ...a, points: [...a.points] }))
       },
       windStrength: this.windStrength,
+      soundVolume: this.soundVolume,
       objectCount: this.objectCount,
       activeCategoryCount: this.activeCategoryCount,
       canUndo: this.canUndo
@@ -226,6 +233,11 @@ export class AppState {
 
   public setWindStrength(strength: number): void {
     this.windStrength = Math.max(0, Math.min(1.5, strength));
+    this.emit();
+  }
+
+  public setSoundVolume(volume: number): void {
+    this.soundVolume = Math.max(0, Math.min(1, volume));
     this.emit();
   }
 

@@ -13,6 +13,7 @@ export interface EditOverlayCallbacks {
   onObjectStrokeComplete: (toolId: string, stroke: ScreenPoint[]) => void;
   onSkyCelestialDrag: (pt: ScreenPoint, isFinal: boolean) => void;
   onSkyCloudStrokeComplete: (stroke: ScreenPoint[]) => void;
+  onSkyStormCloudStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyMistStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyRainbowStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyAuroraStrokeComplete: (stroke: ScreenPoint[]) => void;
@@ -266,13 +267,25 @@ export class EditOverlay {
   private renderSkyEditMode(ctx: CanvasRenderingContext2D, state: AppStateSnapshot): void {
     ctx.save();
     // Sanfter Hinweis-Rahmen im Himmelsbereich
-    if ((state.skyTool === 'clouds' || state.skyTool === 'mist') && this.liveScreenStroke.length > 1) {
+    if (
+      (state.skyTool === 'clouds' || state.skyTool === 'storm' || state.skyTool === 'mist') &&
+      this.liveScreenStroke.length > 1
+    ) {
       const isMist = state.skyTool === 'mist';
-      ctx.strokeStyle = isMist ? 'rgba(195, 232, 255, 0.42)' : 'rgba(240, 248, 255, 0.75)';
-      ctx.lineWidth = isMist ? 32 : 22;
+      const isStorm = state.skyTool === 'storm';
+      ctx.strokeStyle = isMist
+        ? 'rgba(195, 232, 255, 0.42)'
+        : isStorm
+          ? 'rgba(66, 78, 102, 0.86)'
+          : 'rgba(240, 248, 255, 0.75)';
+      ctx.lineWidth = isMist ? 32 : isStorm ? 26 : 22;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.shadowColor = isMist ? 'rgba(160, 224, 255, 0.75)' : 'rgba(180, 220, 255, 0.8)';
+      ctx.shadowColor = isMist
+        ? 'rgba(160, 224, 255, 0.75)'
+        : isStorm
+          ? 'rgba(130, 185, 255, 0.85)'
+          : 'rgba(180, 220, 255, 0.8)';
       ctx.shadowBlur = isMist ? 26 : 18;
       ctx.beginPath();
       ctx.moveTo(this.liveScreenStroke[0].x, this.liveScreenStroke[0].y);
@@ -509,6 +522,8 @@ export class EditOverlay {
           this.callbacks.onSkyCelestialDrag(screenStroke[screenStroke.length - 1], true);
         } else if (state.skyTool === 'clouds') {
           this.callbacks.onSkyCloudStrokeComplete(screenStroke);
+        } else if (state.skyTool === 'storm') {
+          this.callbacks.onSkyStormCloudStrokeComplete(screenStroke);
         } else if (state.skyTool === 'mist') {
           this.callbacks.onSkyMistStrokeComplete(screenStroke);
         } else if (state.skyTool === 'rainbow') {

@@ -37,10 +37,13 @@ export interface HudActions {
   onSelectWeather: (weather: WeatherType) => void;
   onSelectAuroraPalette: (palette: AuroraPaletteId) => void;
   onClearClouds: () => void;
+  onClearStormClouds: () => void;
   onClearMist: () => void;
   onClearRainbows: () => void;
   onClearAuroras: () => void;
   onSetWindStrength: (value: number) => void;
+  onSetSoundVolume: (value: number) => void;
+  onToggleMute: () => void;
   onQuickToggleDayNight: () => void;
   onTakeScreenshot: () => void;
   onExportJson: () => void;
@@ -229,6 +232,34 @@ export class HudController {
       windWrap.appendChild(windSlider);
       actionsPanel.appendChild(windWrap);
 
+      const soundWrap = document.createElement('div');
+      soundWrap.className = 'wind-inline sound-inline';
+      soundWrap.title =
+        state.soundVolume <= 0.005
+          ? 'Ton ist deaktiviert (Schieberegler oder Symbol zum Aktivieren)'
+          : `Lautstärke: ${Math.round(state.soundVolume * 100)} %`;
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.className = 'sound-icon-btn';
+      muteBtn.textContent = state.soundVolume <= 0.005 ? '🔇' : state.soundVolume < 0.45 ? '🔉' : '🔊';
+      muteBtn.title = state.soundVolume <= 0.005 ? 'Ton aktivieren' : 'Ton stummschalten';
+      muteBtn.setAttribute('aria-label', muteBtn.title);
+      muteBtn.addEventListener('click', () => this.actions.onToggleMute());
+      soundWrap.appendChild(muteBtn);
+
+      const soundSlider = document.createElement('input');
+      soundSlider.type = 'range';
+      soundSlider.min = '0';
+      soundSlider.max = '1';
+      soundSlider.step = '0.05';
+      soundSlider.value = String(state.soundVolume);
+      soundSlider.setAttribute('aria-label', 'Lautstärke');
+      soundSlider.addEventListener('input', () => {
+        this.actions.onSetSoundVolume(Number(soundSlider.value));
+      });
+      soundWrap.appendChild(soundSlider);
+      actionsPanel.appendChild(soundWrap);
+
       const currentMood = MOOD_OPTIONS.find((m) => m.id === state.sky.mood) ?? MOOD_OPTIONS[0];
       actionsPanel.appendChild(
         this.createBtn(
@@ -275,13 +306,21 @@ export class HudController {
       );
       compactBar.appendChild(
         this.createBtn(
+          state.soundVolume <= 0.005 ? '🔇' : '🔊',
+          'icon-only',
+          () => this.actions.onToggleMute(),
+          state.soundVolume <= 0.005 ? 'Ton aktivieren' : 'Ton stummschalten'
+        )
+      );
+      compactBar.appendChild(
+        this.createBtn(
           this.viewMenuExpanded ? '✕' : '⚙️',
           this.viewMenuExpanded ? 'icon-only active' : 'icon-only',
           () => {
             this.viewMenuExpanded = !this.viewMenuExpanded;
             if (this.lastState) this.render(this.lastState);
           },
-          this.viewMenuExpanded ? 'Menü schließen' : 'Menü öffnen (Wind, Foto, Export/Laden)'
+          this.viewMenuExpanded ? 'Menü schließen' : 'Menü öffnen (Wind, Ton, Foto, Export/Laden)'
         )
       );
       menuWrap.appendChild(compactBar);
@@ -306,6 +345,35 @@ export class HudController {
         });
         windWrap.appendChild(windSlider);
         dropdown.appendChild(windWrap);
+
+        const soundWrap = document.createElement('div');
+        soundWrap.className = 'wind-inline sound-inline';
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = 'sound-icon-btn';
+        muteBtn.textContent =
+          state.soundVolume <= 0.005
+            ? '🔇 Ton'
+            : state.soundVolume < 0.45
+              ? '🔉 Ton'
+              : '🔊 Ton';
+        muteBtn.title = state.soundVolume <= 0.005 ? 'Ton aktivieren' : 'Ton stummschalten';
+        muteBtn.setAttribute('aria-label', muteBtn.title);
+        muteBtn.addEventListener('click', () => this.actions.onToggleMute());
+        soundWrap.appendChild(muteBtn);
+
+        const soundSlider = document.createElement('input');
+        soundSlider.type = 'range';
+        soundSlider.min = '0';
+        soundSlider.max = '1';
+        soundSlider.step = '0.05';
+        soundSlider.value = String(state.soundVolume);
+        soundSlider.setAttribute('aria-label', 'Lautstärke');
+        soundSlider.addEventListener('input', () => {
+          this.actions.onSetSoundVolume(Number(soundSlider.value));
+        });
+        soundWrap.appendChild(soundSlider);
+        dropdown.appendChild(soundWrap);
 
         const grid = document.createElement('div');
         grid.className = 'view-menu-btn-grid';
@@ -753,6 +821,14 @@ export class HudController {
       );
       mainGroup.appendChild(
         this.createBtn(
+          '⛈️ Gewitterwolke',
+          state.skyTool === 'storm' ? 'active' : '',
+          () => this.actions.onSelectSkyTool('storm'),
+          'Dunkle Gewitterwolken malen — alle 10–20 s zuckt ein gegabelter Blitz im Hintergrund'
+        )
+      );
+      mainGroup.appendChild(
+        this.createBtn(
           '🌫️ Nebelschwaden',
           state.skyTool === 'mist' ? 'active' : '',
           () => this.actions.onSelectSkyTool('mist'),
@@ -761,6 +837,14 @@ export class HudController {
       );
       mainGroup.appendChild(
         this.createBtn('🧹 Wolken', 'danger', () => this.actions.onClearClouds(), 'Alle Wolken löschen')
+      );
+      mainGroup.appendChild(
+        this.createBtn(
+          '🧹 Gewitter',
+          'danger',
+          () => this.actions.onClearStormClouds(),
+          'Alle Gewitterwolken löschen'
+        )
       );
       mainGroup.appendChild(
         this.createBtn('🧹 Nebel', 'danger', () => this.actions.onClearMist(), 'Alle Nebelschwaden löschen')
@@ -850,6 +934,9 @@ export class HudController {
     }
     if (state.skyCategory === 'weather') {
       return 'Aktiviere Regen oder Schnee (bei Schnee überzieht sich die Landschaft sanft mit Weiß).';
+    }
+    if (state.skyTool === 'storm') {
+      return 'Male dunkle Gewitterwolken in den Himmel — alle 10–20 Sekunden zuckt ein gegabelter Blitz im Hintergrund.';
     }
     if (state.skyTool === 'mist') {
       return 'Male lockere Striche in der Luft oder am Horizont für sanfte, transparente Nebelschwaden.';
