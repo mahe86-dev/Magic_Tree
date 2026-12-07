@@ -13,12 +13,13 @@ import type {
 import { AURORA_PALETTE_LIST } from '../environment/AuroraSystem';
 import type { ObjectRegistry } from '../objects/ObjectRegistry';
 import { SPECIES_CONFIGS, SPECIES_LIST } from '../tree/species';
-import type { TreeSpeciesId } from '../tree/types';
+import type { FoliageStyle, TreeSpeciesId } from '../tree/types';
 
 export interface HudActions {
   onToggleMode: (mode: 'view' | 'edit') => void;
   onSelectEditTab: (tab: EditTab) => void;
   onSelectSpecies: (species: TreeSpeciesId) => void;
+  onSelectFoliageStyle: (style: FoliageStyle) => void;
   onSelectTreeBrush: (brush: TreeBrushMode) => void;
   onUndoSketchStroke: () => void;
   onClearSketch: () => void;
@@ -542,6 +543,27 @@ export class HudController {
       )
     );
     controlsRow.appendChild(brushes);
+
+    // Umschalter für Laub-Detailgrad (Abstrakt vs. Realistisch)
+    const foliageStyleGroup = document.createElement('div');
+    foliageStyleGroup.className = 'dock-group';
+    foliageStyleGroup.appendChild(
+      this.createBtn(
+        '💎 Abstrakt',
+        state.foliageStyle === 'abstract' ? 'active' : '',
+        () => this.actions.onSelectFoliageStyle('abstract'),
+        'Klassisches stilisiertes Low-Poly-Laub'
+      )
+    );
+    foliageStyleGroup.appendChild(
+      this.createBtn(
+        '🍃 Realistisch',
+        state.foliageStyle === 'realistic' ? 'active' : '',
+        () => this.actions.onSelectFoliageStyle('realistic'),
+        'Detailreiche 3D-Einzelblätter & feine Zweige (zum direkten Vergleich)'
+      )
+    );
+    controlsRow.appendChild(foliageStyleGroup);
 
     const actions = document.createElement('div');
     actions.className = 'dock-group';

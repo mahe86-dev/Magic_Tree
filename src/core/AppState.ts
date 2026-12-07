@@ -1,4 +1,4 @@
-import type { TreeSpeciesId, TreeSketchData } from '../tree/types';
+import type { FoliageStyle, TreeSpeciesId, TreeSketchData } from '../tree/types';
 
 export type AppMode = 'view' | 'edit';
 export type EditTab = 'tree' | 'objects' | 'sky';
@@ -60,6 +60,7 @@ export interface SerializedPlacedObject {
 export interface SerializedScene {
   version: number;
   species: TreeSpeciesId;
+  foliageStyle?: FoliageStyle;
   treeSeed: number;
   sketch: TreeSketchData;
   sky: SkyStateData;
@@ -73,6 +74,7 @@ export interface AppStateSnapshot {
   mode: AppMode;
   editTab: EditTab;
   species: TreeSpeciesId;
+  foliageStyle: FoliageStyle;
   treeBrush: TreeBrushMode;
   treeSeed: number;
   objectCategory: BaukastenFilterCategory;
@@ -98,6 +100,7 @@ export class AppState {
   public mode: AppMode = 'view';
   public editTab: EditTab = 'tree';
   public species: TreeSpeciesId = 'oak';
+  public foliageStyle: FoliageStyle = 'realistic';
   public treeBrush: TreeBrushMode = 'canopy';
   public treeSeed = 1337;
   public objectCategory: BaukastenFilterCategory = 'all';
@@ -112,10 +115,10 @@ export class AppState {
   public canUndo = false;
 
   public sky: SkyStateData = {
-    body: 'moon',
-    mood: 'moonlit',
+    body: 'sun',
+    mood: 'day',
     azimuth: -0.45,
-    elevation: 0.46,
+    elevation: 0.56,
     clouds: [],
     mist: [],
     rainbows: [],
@@ -128,6 +131,7 @@ export class AppState {
       mode: this.mode,
       editTab: this.editTab,
       species: this.species,
+      foliageStyle: this.foliageStyle,
       treeBrush: this.treeBrush,
       treeSeed: this.treeSeed,
       objectCategory: this.objectCategory,
@@ -176,6 +180,12 @@ export class AppState {
 
   public setSpecies(species: TreeSpeciesId): void {
     this.species = species;
+    this.emit();
+  }
+
+  public setFoliageStyle(style: FoliageStyle): void {
+    if (this.foliageStyle === style) return;
+    this.foliageStyle = style;
     this.emit();
   }
 

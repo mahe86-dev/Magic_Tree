@@ -113,8 +113,8 @@ export const SPECIES_CONFIGS: Record<TreeSpeciesId, SpeciesConfig> = {
     barkDarkColor: '#252424',
     barkAccentColor: '#bfb8aa',
     foliageColors: [0x6fa848, 0x87bd53, 0xa8cf5b, 0x568d3e, 0xc4d966],
-    foliageScale: [0.24, 0.44],
-    foliageDensity: 0.62,
+    foliageScale: [0.3, 0.52],
+    foliageDensity: 0.78,
     windFlexibility: 1.05
   }
 };

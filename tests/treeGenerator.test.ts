@@ -30,5 +30,18 @@ describe('TreeGenerator (alle 4 Baumarten)', () => {
 
       tree.dispose();
     });
+
+    it(`unterstützt umschaltbares Laub ('abstract' vs 'realistic') mit identischem Ast-Skelett für ${cfg.name}`, () => {
+      const sketch = createPresetSketch(cfg.id);
+      const abstractTree = generateTreeFromSketch(cfg.id, sketch, 1234, undefined, undefined, 'abstract');
+      const realisticTree = generateTreeFromSketch(cfg.id, sketch, 1234, undefined, undefined, 'realistic');
+
+      expect(realisticTree.skeleton.segments.length).toBe(abstractTree.skeleton.segments.length);
+      expect(realisticTree.skeleton.perchPoints.length).toBe(abstractTree.skeleton.perchPoints.length);
+      expect(realisticTree.foliageMeshes.length).toBe(abstractTree.foliageMeshes.length);
+
+      abstractTree.dispose();
+      realisticTree.dispose();
+    });
   }
 });

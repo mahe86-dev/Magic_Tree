@@ -3,11 +3,18 @@ import type { WindSystem } from '../core/WindSystem';
 import { applyTopSnowShader, type SnowUniform } from '../environment/snowShader';
 import { createRng, randRange } from '../utils/rng';
 import { createBarkMaterial } from './BarkMaterial';
+import {
+  createRealisticBroadleafSprayGeometry,
+  createRealisticConiferSprayGeometry,
+  createRealisticFoliageTexture,
+  createRealisticWillowStrandGeometry
+} from './RealisticFoliage';
 import { buildVolumeFromSketch, type VolumeEnvelope } from './SketchToVolume';
 import { SPECIES_CONFIGS, type SpeciesConfig } from './species';
 import type {
   BranchNode,
   BranchSegment,
+  FoliageStyle,
   GeneratedTree,
   PerchPoint,
   TreeSkeleton,
@@ -39,7 +46,8 @@ export function generateTreeFromSketch(
   sketch: TreeSketchData,
   seed: number,
   wind?: WindSystem,
-  snowUniform?: SnowUniform
+  snowUniform?: SnowUniform,
+  foliageStyle: FoliageStyle = 'realistic'
 ): GeneratedTree {
   const cfg = SPECIES_CONFIGS[species];
   const rng = createRng(seed);
@@ -81,6 +89,7 @@ export function generateTreeFromSketch(
     rng,
     wind,
     snowUniform,
+    foliageStyle,
     foliageMaterials
   );
   for (const m of foliageMeshes) {
@@ -125,6 +134,7 @@ export function generateTreeFromSketch(
       }
     }
     for (const mat of foliageMaterials) {
+      mat.map?.dispose();
       mat.dispose();
     }
     if (snowBlanket) {
@@ -879,9 +889,11 @@ function buildFoliageMeshes(
   rng: () => number,
   wind: WindSystem | undefined,
   snowUniform: SnowUniform | undefined,
+  foliageStyle: FoliageStyle,
   outMaterials: THREE.MeshStandardMaterial[]
 ): THREE.Object3D[] {
   const meshes: THREE.Object3D[] = [];
+  const isRealistic = foliageStyle === 'realistic';
 
   // 1. Luftige Laubcluster bevorzugt an den äußeren Zweigspitzen, damit das Innere & Äste sichtbar bleiben
   const leafAnchorSegments = skeleton.segments.filter((s) => !s.isTrunk);
@@ -907,25 +919,47 @@ function buildFoliageMeshes(
     const isTip = !parentPositions.has(endKey);
 
     // Dicke innere Hauptäste frei von großen Blattklumpen halten, damit man gut in den Baum hineinsieht
+    const isBirch = cfg.id === 'birch';
     if (cfg.growthStyle !== 'conifer') {
       if (seg.radiusEnd > 0.12 && !isTip) continue;
-      if (seg.depth < 3 && !isTip) continue;
-      // Innere Zwischensegmente nur vereinzelt belauben, äußere Spitzen zuverlässig
-      if (!isTip && rng() > 0.42) continue;
+      if (seg.depth < (isBirch ? 2 : 3) && !isTip) continue;
+      // Birke bekommt in beiden Modi spürbar mehr frisches Grün entlang der feinen Zweige
+      const midChance = isBirch ? (isRealistic ? 0.82 : 0.74) : isRealistic ? 0.62 : 0.42;
+      if (!isTip && rng() > midChance) continue;
     } else {
       // Kiefer/Tanne: Nadelpolster vor allem auf dem äußeren Drittel der Astetagen
       if (seg.depth < 1) continue;
-      if (!isTip && rng() > 0.55) continue;
+      if (!isTip && rng() > (isRealistic ? 0.68 : 0.55)) continue;
     }
 
     const perSeg =
       cfg.growthStyle === 'conifer'
-        ? isTip
-          ? 3
-          : 2
-        : isTip
-          ? 2
-          : 1;
+        ? isRealistic
+          ? isTip
+            ? 4
+            : 3
+          : isTip
+            ? 3
+            : 2
+        : isRealistic
+          ? isBirch
+            ? isTip
+              ? 7
+              : 4
+            : cfg.id === 'oak'
+              ? isTip
+                ? 6
+                : 4
+              : isTip
+                ? 5
+                : 3
+          : isBirch
+            ? isTip
+              ? 3
+              : 2
+            : isTip
+              ? 2
+              : 1;
 
     const segDir = seg.end.clone().sub(seg.start);
     const segYaw = Math.atan2(segDir.x, segDir.z);
@@ -934,35 +968,63 @@ function buildFoliageMeshes(
       const t =
         cfg.growthStyle === 'conifer'
           ? isTip
-            ? randRange(rng, 0.52, 1.04)
-            : randRange(rng, 0.35, 0.95)
-          : isTip
-            ? randRange(rng, 0.72, 1.08)
-            : randRange(rng, 0.55, 1.0);
-      const pos = seg.start.clone().lerp(seg.end, Math.min(1, t));
-      const jitter = cfg.growthStyle === 'conifer' ? 0.14 : 0.28;
+            ? randRange(rng, 0.48, 1.04)
+            : randRange(rng, 0.32, 0.96)
+          : isRealistic
+            ? isTip
+              ? randRange(rng, 0.58, 1.06)
+              : randRange(rng, 0.35, 1.0)
+            : isTip
+              ? randRange(rng, 0.72, 1.08)
+              : randRange(rng, 0.55, 1.0);
+      const clampedT = Math.min(1, t);
+      const pos = seg.start.clone().lerp(seg.end, clampedT);
+      const localBranchR = THREE.MathUtils.lerp(seg.radiusStart, seg.radiusEnd, clampedT);
+      const jitter =
+        cfg.growthStyle === 'conifer'
+          ? isRealistic
+            ? 0.12
+            : 0.14
+          : isRealistic
+            ? 0.22
+            : 0.26;
       pos.x += randRange(rng, -jitter, jitter);
-      pos.y += randRange(rng, -jitter * 0.45, jitter * 0.55);
+      // Überall volle Büschel, aber ihr Zentrum liegt gezielt unterhalb der Ast-Mitte,
+      // damit die Ast-Oberseite frei bleibt, auf der die Tiere sitzen & laufen!
+      if (cfg.growthStyle !== 'conifer') {
+        pos.y -= localBranchR + randRange(rng, 0.1, 0.24);
+      } else {
+        pos.y -= localBranchR * 0.7 + randRange(rng, 0.04, 0.14);
+      }
       pos.z += randRange(rng, -jitter, jitter);
 
-      // Laub strikt nah an der 2D-Silhouette halten
+      // Laub strikt nah an der 2D-Silhouette halten (ohne es wieder über den Ast anzuheben)
       if (!envelope.contains2D(pos.x, pos.y)) {
         pos.copy(seg.end);
+        pos.y -= seg.radiusEnd + (cfg.growthStyle !== 'conifer' ? 0.14 : 0.06);
       }
 
       const baseScale = randRange(rng, cfg.foliageScale[0], cfg.foliageScale[1]);
-      const scale =
-        cfg.growthStyle === 'conifer'
-          ? new THREE.Vector3(
-              baseScale * randRange(rng, 1.15, 1.55),
-              baseScale * randRange(rng, 0.95, 1.35),
-              baseScale * randRange(rng, 1.25, 1.65)
-            )
-          : new THREE.Vector3(
-              baseScale * randRange(rng, 0.85, 1.15),
-              baseScale * randRange(rng, 0.68, 0.96),
-              baseScale * randRange(rng, 0.85, 1.15)
-            );
+      let scale: THREE.Vector3;
+      if (cfg.growthStyle === 'conifer') {
+        const mult = isRealistic ? 1.18 : 1.0;
+        scale = new THREE.Vector3(
+          baseScale * randRange(rng, 1.15, 1.55) * mult,
+          baseScale * randRange(rng, 0.95, 1.35) * mult,
+          baseScale * randRange(rng, 1.25, 1.65) * mult
+        );
+      } else if (isRealistic) {
+        // Einzelblattgröße konstant halten; voluminösere Büschel entstehen durch 15–17 Blätter pro Spray + mehr Büschel
+        const spMult = cfg.id === 'oak' ? 1.06 : cfg.id === 'birch' ? 0.88 : 1.06;
+        const s = baseScale * spMult * randRange(rng, 0.84, 1.22);
+        scale = new THREE.Vector3(s, s * randRange(rng, 0.88, 1.14), s);
+      } else {
+        scale = new THREE.Vector3(
+          baseScale * randRange(rng, 0.85, 1.15),
+          baseScale * randRange(rng, 0.68, 0.96),
+          baseScale * randRange(rng, 0.85, 1.15)
+        );
+      }
 
       const baseCol = colorPalette[Math.floor(rng() * colorPalette.length)].clone();
       // Oben leicht heller (Mond-/Sonnenlicht), innen tieferes Waldgrün
@@ -971,21 +1033,31 @@ function buildFoliageMeshes(
         0,
         1
       );
-      baseCol.offsetHSL(randRange(rng, -0.02, 0.02), randRange(rng, -0.04, 0.05), (heightRatio - 0.45) * 0.12);
+      baseCol.offsetHSL(
+        randRange(rng, -0.025, 0.025),
+        randRange(rng, -0.04, 0.06),
+        (heightRatio - 0.45) * (isRealistic ? 0.16 : 0.12)
+      );
 
       // Bei Kiefer/Tanne: Nadelbüschel sauber in Ast-Wuchsrichtung nach außen fächern!
       const rot =
         cfg.growthStyle === 'conifer'
           ? new THREE.Euler(
               randRange(rng, -0.18, 0.24),
-              segYaw + (i === 0 ? 0 : i === 1 ? 0.48 : -0.48) + randRange(rng, -0.22, 0.22),
+              segYaw + (i % 3 === 0 ? 0 : i % 3 === 1 ? 0.48 : -0.48) + randRange(rng, -0.24, 0.24),
               randRange(rng, -0.16, 0.16)
             )
-          : new THREE.Euler(
-              randRange(rng, 0, Math.PI),
-              randRange(rng, 0, Math.PI),
-              randRange(rng, 0, Math.PI)
-            );
+          : isRealistic
+            ? new THREE.Euler(
+                randRange(rng, -0.52, 0.52),
+                randRange(rng, 0, Math.PI * 2),
+                randRange(rng, -0.52, 0.52)
+              )
+            : new THREE.Euler(
+                randRange(rng, 0, Math.PI),
+                randRange(rng, 0, Math.PI),
+                randRange(rng, 0, Math.PI)
+              );
 
       clusterTransforms.push({
         pos,
@@ -1002,24 +1074,39 @@ function buildFoliageMeshes(
     for (const n of skeleton.nodes) {
       if (n.position.y > topNode.position.y) topNode = n;
     }
-    for (let k = 0; k < 4; k++) {
-      const a = (k / 4) * Math.PI * 2;
+    const tipCount = isRealistic ? 5 : 4;
+    for (let k = 0; k < tipCount; k++) {
+      const a = (k / tipCount) * Math.PI * 2;
       clusterTransforms.push({
         pos: topNode.position.clone().add(new THREE.Vector3(0, 0.12, 0)),
-        scale: new THREE.Vector3(0.52, 0.72, 0.58),
-        rot: new THREE.Euler(-0.78, a, 0),
+        scale: isRealistic ? new THREE.Vector3(0.62, 0.84, 0.68) : new THREE.Vector3(0.52, 0.72, 0.58),
+        rot: new THREE.Euler(-0.82, a, 0),
         color: colorPalette[1].clone()
       });
     }
   }
 
   if (clusterTransforms.length > 0) {
-    const geom =
-      cfg.growthStyle === 'conifer'
-        ? createConiferTuftGeometry()
-        : createOrganicLeafPuffGeometry(cfg.id === 'birch' ? 0.22 : 0.16);
+    let geom: THREE.BufferGeometry;
+    if (isRealistic) {
+      geom =
+        cfg.growthStyle === 'conifer'
+          ? createRealisticConiferSprayGeometry()
+          : createRealisticBroadleafSprayGeometry(cfg.id as 'oak' | 'birch' | 'willow');
+    } else {
+      geom =
+        cfg.growthStyle === 'conifer'
+          ? createConiferTuftGeometry()
+          : createOrganicLeafPuffGeometry(cfg.id === 'birch' ? 0.22 : 0.16);
+    }
 
-    const mat = createWindFoliageMaterial(cfg.windFlexibility, wind, false, snowUniform);
+    const mat = createWindFoliageMaterial(
+      cfg.windFlexibility,
+      wind,
+      false,
+      snowUniform,
+      isRealistic ? cfg.id : undefined
+    );
     outMaterials.push(mat);
 
     const inst = new THREE.InstancedMesh(geom, mat, clusterTransforms.length);
@@ -1044,7 +1131,15 @@ function buildFoliageMeshes(
 
   // 2. Spezielle hängende Zweigvorhänge für die Trauerweide!
   if (cfg.growthStyle === 'willow') {
-    const curtainMesh = buildWillowCurtains(skeleton, cfg, rng, wind, snowUniform, outMaterials);
+    const curtainMesh = buildWillowCurtains(
+      skeleton,
+      cfg,
+      rng,
+      wind,
+      snowUniform,
+      foliageStyle,
+      outMaterials
+    );
     if (curtainMesh) meshes.push(curtainMesh);
   }
 
@@ -1057,25 +1152,38 @@ function buildWillowCurtains(
   rng: () => number,
   wind: WindSystem | undefined,
   snowUniform: SnowUniform | undefined,
+  foliageStyle: FoliageStyle,
   outMaterials: THREE.MeshStandardMaterial[]
 ): THREE.InstancedMesh | null {
   const outerSegments = skeleton.segments.filter((s) => !s.isTrunk && s.depth >= 2 && s.end.y > 2.1);
   if (outerSegments.length === 0) return null;
 
-  // Schlanker, leicht gekrümmter hängender Zweig (Ursprung oben bei y=0, hängt bis y=-1)
-  const frondGeom = new THREE.ConeGeometry(0.055, 1.0, 5, 5);
-  frondGeom.rotateX(Math.PI); // Spitze zeigt nach unten
-  frondGeom.translate(0, -0.5, 0);
+  const isRealistic = foliageStyle === 'realistic';
+  let frondGeom: THREE.BufferGeometry;
+  if (isRealistic) {
+    frondGeom = createRealisticWillowStrandGeometry();
+  } else {
+    // Schlanker, leicht gekrümmter hängender Zweig (Ursprung oben bei y=0, hängt bis y=-1)
+    frondGeom = new THREE.ConeGeometry(0.055, 1.0, 5, 5);
+    frondGeom.rotateX(Math.PI); // Spitze zeigt nach unten
+    frondGeom.translate(0, -0.5, 0);
+  }
 
-  const mat = createWindFoliageMaterial(cfg.windFlexibility * 1.4, wind, true, snowUniform);
+  const mat = createWindFoliageMaterial(
+    cfg.windFlexibility * 1.4,
+    wind,
+    true,
+    snowUniform,
+    isRealistic ? 'willow' : undefined
+  );
   outMaterials.push(mat);
 
   const strands: Array<{ pos: THREE.Vector3; len: number; width: number; color: THREE.Color }> = [];
   const palette = cfg.foliageColors.map((h) => new THREE.Color(h));
 
   for (const seg of outerSegments) {
-    if (rng() > 0.65) continue;
-    const count = 1 + Math.floor(rng() * 2);
+    if (rng() > (isRealistic ? 0.78 : 0.65)) continue;
+    const count = isRealistic ? 2 + Math.floor(rng() * 2) : 1 + Math.floor(rng() * 2);
     for (let i = 0; i < count; i++) {
       const anchor = seg.start.clone().lerp(seg.end, randRange(rng, 0.55, 1.0));
       anchor.x += randRange(rng, -0.2, 0.2);
@@ -1084,7 +1192,12 @@ function buildWillowCurtains(
       const len = Math.min(maxLen, randRange(rng, 1.3, 2.7));
       const col = palette[Math.floor(rng() * palette.length)].clone();
       col.offsetHSL(randRange(rng, -0.02, 0.02), 0.04, randRange(rng, -0.05, 0.08));
-      strands.push({ pos: anchor, len, width: randRange(rng, 0.65, 1.15), color: col });
+      strands.push({
+        pos: anchor,
+        len,
+        width: isRealistic ? randRange(rng, 0.85, 1.25) : randRange(rng, 0.65, 1.15),
+        color: col
+      });
     }
   }
 
@@ -1191,17 +1304,24 @@ function createWindFoliageMaterial(
   flexibility: number,
   wind?: WindSystem,
   isHanging = false,
-  snowUniform?: SnowUniform
+  snowUniform?: SnowUniform,
+  realisticSpecies?: TreeSpeciesId
 ): THREE.MeshStandardMaterial {
+  const isRealistic = realisticSpecies !== undefined;
+  const leafTex = realisticSpecies ? createRealisticFoliageTexture(realisticSpecies) : null;
+
   const mat = new THREE.MeshStandardMaterial({
+    ...(leafTex ? { map: leafTex } : {}),
     color: 0xffffff,
-    roughness: 0.86,
+    roughness: isRealistic ? 0.64 : 0.86,
     metalness: 0.02,
-    flatShading: true
+    flatShading: !isRealistic,
+    ...(isRealistic ? { side: THREE.DoubleSide } : {})
   });
 
   if (wind) {
-    mat.customProgramCacheKey = () => `wind_foliage_${isHanging ? 'hang' : 'puff'}`;
+    mat.customProgramCacheKey = () =>
+      `wind_foliage_${isHanging ? 'hang' : 'puff'}_${isRealistic ? 'real' : 'abs'}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = wind.uniforms.uTime;
       shader.uniforms.uWindStrength = wind.uniforms.uWindStrength;

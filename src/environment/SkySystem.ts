@@ -119,11 +119,11 @@ export class SkySystem {
   private readonly sunMesh: THREE.Mesh;
   private readonly haloSprite: THREE.Sprite;
 
-  private body: SkyBodyType = 'moon';
-  private mood: SkyMood = 'moonlit';
+  private body: SkyBodyType = 'sun';
+  private mood: SkyMood = 'day';
   private azimuth = -0.45;
-  private elevation = 0.46;
-  private celestialDir = new THREE.Vector3(0, 0.5, -1).normalize();
+  private elevation = 0.56;
+  private celestialDir = new THREE.Vector3(0, 0.56, -1).normalize();
 
   constructor(private readonly scene: THREE.Scene) {
     this.group.name = 'SkySystem';
@@ -133,12 +133,12 @@ export class SkySystem {
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        uZenith: { value: MOOD_PALETTES.moonlit.zenith.clone() },
-        uMid: { value: MOOD_PALETTES.moonlit.mid.clone() },
-        uHorizon: { value: MOOD_PALETTES.moonlit.horizon.clone() },
-        uHaloColor: { value: MOOD_PALETTES.moonlit.haloColor.clone() },
+        uZenith: { value: MOOD_PALETTES.day.zenith.clone() },
+        uMid: { value: MOOD_PALETTES.day.mid.clone() },
+        uHorizon: { value: MOOD_PALETTES.day.horizon.clone() },
+        uHaloColor: { value: MOOD_PALETTES.day.haloColor.clone() },
         uCelestialDir: { value: this.celestialDir.clone() },
-        uStarIntensity: { value: 1.0 },
+        uStarIntensity: { value: 0.0 },
         uTime: { value: 0 }
       },
       vertexShader: /* glsl */ `

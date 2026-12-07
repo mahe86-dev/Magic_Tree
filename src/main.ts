@@ -113,6 +113,7 @@ function bootstrap(): void {
     const payload: SerializedScene = {
       version: 1,
       species: state.species,
+      foliageStyle: state.foliageStyle,
       treeSeed: state.treeSeed,
       sketch: currentSketch,
       sky: state.sky,
@@ -200,7 +201,14 @@ function bootstrap(): void {
       sceneManager.scene.remove(currentTree.group);
       currentTree.dispose();
     }
-    currentTree = generateTreeFromSketch(species, sketch, seed, wind, snowUniform);
+    currentTree = generateTreeFromSketch(
+      species,
+      sketch,
+      seed,
+      wind,
+      snowUniform,
+      state.foliageStyle
+    );
     sceneManager.scene.add(currentTree.group);
 
     currentTree.setFoliageXRay(state.mode === 'edit' && state.editTab === 'objects');
@@ -488,6 +496,18 @@ function bootstrap(): void {
       hud.showToast('Baumart gewechselt — alle Objekte & Himmels-Elemente zurückgesetzt');
     },
 
+    onSelectFoliageStyle(style) {
+      if (style === state.foliageStyle) return;
+      state.setFoliageStyle(style);
+      rebuildTree(state.species, currentSketch, state.treeSeed);
+      persistScene();
+      hud.showToast(
+        style === 'realistic'
+          ? '🍃 Laub-Stil: Realistisch (Einzelblätter & feine Zweige)'
+          : '💎 Laub-Stil: Abstrakt (Low-Poly)'
+      );
+    },
+
     onSelectTreeBrush(brush) {
       state.setTreeBrush(brush);
     },
@@ -712,6 +732,7 @@ function bootstrap(): void {
       const data: SerializedScene = {
         version: 1,
         species: state.species,
+        foliageStyle: state.foliageStyle,
         treeSeed: state.treeSeed,
         sketch: currentSketch,
         sky: state.sky,
@@ -744,6 +765,7 @@ function bootstrap(): void {
 
   const loadSerializedScene = (saved: SerializedScene): void => {
     state.species = saved.species ?? 'oak';
+    state.foliageStyle = saved.foliageStyle === 'abstract' ? 'abstract' : 'realistic';
     state.treeSeed = saved.treeSeed ?? 1337;
     state.windStrength = saved.windStrength ?? 0.55;
     wind.setStrength(state.windStrength);

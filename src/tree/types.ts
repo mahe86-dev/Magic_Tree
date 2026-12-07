@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export type TreeSpeciesId = 'oak' | 'willow' | 'pine' | 'birch';
+export type FoliageStyle = 'abstract' | 'realistic';
 
 export interface Point2D {
   x: number;
