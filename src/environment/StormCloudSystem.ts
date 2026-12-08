@@ -4,6 +4,13 @@ import type { WindSystem } from '../core/WindSystem';
 import { createRng, randRange } from '../utils/rng';
 import { CLOUD_SPHERE_RADIUS } from './CloudSystem';
 
+interface StormFlashUniforms {
+  uFlashOrigin: { value: THREE.Vector3 };
+  uFlashIntensity: { value: number };
+  uFlashRadius: { value: number };
+  uFlashColor: { value: THREE.Color };
+}
+
 interface StormCloudEntry {
   id: string;
   pivot: THREE.Group;
@@ -16,8 +23,7 @@ interface StormCloudEntry {
   swayAmplitude: number;
   topMat: THREE.MeshStandardMaterial;
   bellyMat: THREE.MeshStandardMaterial;
-  baseTopEmissive: THREE.Color;
-  baseBellyEmissive: THREE.Color;
+  flashUniforms: StormFlashUniforms;
   nextBoltTimer: number;
   flashIntensity: number;
 }
@@ -243,8 +249,69 @@ function buildLightningTubeGeometry(
 }
 
 /**
+ * Ergänzt ein Gewitterwolken-Material um lokal begrenztes Wetterleuchten rund um den
+ * Blitz-Austrittspunkt, sodass niemals die gesamte Wolke gleichmäßig hell einfärbt.
+ */
+function applyLocalizedStormFlashShader(
+  mat: THREE.MeshStandardMaterial,
+  uniforms: StormFlashUniforms,
+  flashWeight: number
+): void {
+  const tag = `storm_local_flash_${flashWeight.toFixed(2)}`;
+  mat.customProgramCacheKey = () => tag;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uFlashOrigin = uniforms.uFlashOrigin;
+    shader.uniforms.uFlashIntensity = uniforms.uFlashIntensity;
+    shader.uniforms.uFlashRadius = uniforms.uFlashRadius;
+    shader.uniforms.uFlashColor = uniforms.uFlashColor;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        varying vec3 vStormWorldPos;
+      `
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        /* glsl */ `
+        #include <worldpos_vertex>
+        vStormWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      `
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform vec3 uFlashOrigin;
+        uniform float uFlashIntensity;
+        uniform float uFlashRadius;
+        uniform vec3 uFlashColor;
+        varying vec3 vStormWorldPos;
+      `
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        /* glsl */ `
+        #include <emissivemap_fragment>
+        if (uFlashIntensity > 0.002) {
+          float flashDist = distance(vStormWorldPos, uFlashOrigin);
+          float t = clamp(1.0 - flashDist / max(1.0, uFlashRadius), 0.0, 1.0);
+          float smoothFalloff = t * t * (3.0 - 2.0 * t) * t;
+          float organic = 0.86 + 0.14 * sin(vStormWorldPos.x * 0.42 + vStormWorldPos.z * 0.38);
+          totalEmissiveRadiance += uFlashColor * (uFlashIntensity * smoothFalloff * organic * ${flashWeight.toFixed(3)});
+        }
+      `
+      );
+  };
+}
+
+/**
  * Verwaltet dunkle, plastische Gewitterwolken am Himmel inkl. realistisch gegabelter
- * Hintergrund-Blitze (alle 10–20 Sekunden pro Wolke) und innerem Wetterleuchten.
+ * Hintergrund-Blitze (alle 10–20 Sekunden pro Wolke) und lokalem Wetterleuchten.
  */
 export class StormCloudSystem {
   public readonly group = new THREE.Group();
@@ -277,29 +344,24 @@ export class StormCloudSystem {
     shadow: THREE.Color;
     celestialDir: THREE.Vector3;
   }): void {
-    // Deutlich dunklere, schiefergrau-dramatische Gewitterfarben passend zur Tageszeit
-    const stormDarkTop = new THREE.Color(0x3a4354);
-    const stormDarkBelly = new THREE.Color(0x1f2532);
+    // Harmonische, dunkle Schiefergrau-Gewittertöne mit nur sanft abgedunkelter Unterseite
+    const stormDarkBase = new THREE.Color(0x384152);
 
     for (const entry of this.clouds) {
       const dir = this.sphericalToVec(entry.baseAzimuth, entry.baseElevation, 1);
       const sunDot = THREE.MathUtils.clamp(dir.dot(palette.celestialDir) * 0.5 + 0.5, 0, 1);
 
-      const topCol = stormDarkTop
+      const topCol = stormDarkBase
         .clone()
-        .lerp(palette.shadow, 0.35)
-        .lerp(palette.tint, 0.14 + sunDot * 0.12);
-      const bellyCol = stormDarkBelly.clone().lerp(palette.shadow, 0.22);
+        .lerp(palette.shadow, 0.30)
+        .lerp(palette.tint, 0.12 + sunDot * 0.08);
+      // Nur dezent (~16 %) dunkler als die Oberseite, damit kein harter Zweifarben-Kontrast entsteht
+      const bellyCol = topCol.clone().multiplyScalar(0.84);
 
       entry.topMat.color.copy(topCol);
       entry.bellyMat.color.copy(bellyCol);
-      entry.baseTopEmissive.copy(topCol).multiplyScalar(0.16);
-      entry.baseBellyEmissive.copy(bellyCol).multiplyScalar(0.12);
-
-      if (entry.flashIntensity <= 0.01) {
-        entry.topMat.emissive.copy(entry.baseTopEmissive);
-        entry.bellyMat.emissive.copy(entry.baseBellyEmissive);
-      }
+      entry.topMat.emissive.copy(topCol).multiplyScalar(0.15);
+      entry.bellyMat.emissive.copy(bellyCol).multiplyScalar(0.14);
     }
   }
 
@@ -307,7 +369,6 @@ export class StormCloudSystem {
     const safeDt = Math.min(dt, 0.1);
     const speedScale = 0.16 + wind.strength * 0.24;
     const ampScale = 0.65 + wind.strength * 0.5;
-    const flashCol = new THREE.Color(0xc8e4ff);
 
     for (const entry of this.clouds) {
       entry.swayPhase += safeDt * speedScale * entry.driftSpeed;
@@ -321,16 +382,13 @@ export class StormCloudSystem {
         entry.nextBoltTimer = 10 + Math.random() * 10;
       }
 
-      // Inneres Wetterleuchten abklingen lassen
+      // Lokales Wetterleuchten im Shader abklingen lassen (restliche Wolke bleibt dunkel)
       if (entry.flashIntensity > 0.001) {
         entry.flashIntensity = Math.max(0, entry.flashIntensity - safeDt * 3.8);
-        entry.topMat.emissive
-          .copy(entry.baseTopEmissive)
-          .lerp(flashCol, entry.flashIntensity * 0.58);
-        entry.bellyMat.emissive
-          .copy(entry.baseBellyEmissive)
-          .lerp(flashCol, entry.flashIntensity * 0.85);
+      } else {
+        entry.flashIntensity = 0;
       }
+      entry.flashUniforms.uFlashIntensity.value = entry.flashIntensity;
     }
 
     // Aktive Blitze animieren (realistisches Doppelflackern + weiches Nachglühen)
@@ -362,6 +420,7 @@ export class StormCloudSystem {
       bolt.coreMat.opacity = Math.min(1, flicker * 1.05);
       bolt.glowMat.opacity = flicker * 0.68;
       bolt.cloud.flashIntensity = Math.max(bolt.cloud.flashIntensity, flicker * 0.92);
+      bolt.cloud.flashUniforms.uFlashIntensity.value = bolt.cloud.flashIntensity;
     }
   }
 
@@ -403,24 +462,33 @@ export class StormCloudSystem {
     avgAz /= stroke.points.length;
     avgEl /= stroke.points.length;
 
+    const flashUniforms: StormFlashUniforms = {
+      uFlashOrigin: { value: new THREE.Vector3() },
+      uFlashIntensity: { value: 0 },
+      uFlashRadius: { value: 14.5 },
+      uFlashColor: { value: new THREE.Color(0xc8e4ff) }
+    };
+
     const topMat = new THREE.MeshStandardMaterial({
-      color: 0x3f495a,
-      emissive: 0x161c28,
+      color: 0x3b4455,
+      emissive: 0x151a24,
       roughness: 0.97,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.93,
       fog: false
     });
     const bellyMat = new THREE.MeshStandardMaterial({
-      color: 0x222836,
-      emissive: 0x0e121c,
+      color: 0x313947,
+      emissive: 0x11161f,
       roughness: 0.98,
       metalness: 0.0,
       transparent: true,
       opacity: 0.95,
       fog: false
     });
+    applyLocalizedStormFlashShader(topMat, flashUniforms, 0.72);
+    applyLocalizedStormFlashShader(bellyMat, flashUniforms, 1.05);
 
     const cloudDist = CLOUD_SPHERE_RADIUS * 0.95;
     const sampled = this.resampleStroke(stroke.points, 14);
@@ -464,8 +532,7 @@ export class StormCloudSystem {
       swayAmplitude: randRange(rng, 0.02, 0.034),
       topMat,
       bellyMat,
-      baseTopEmissive: new THREE.Color(0x161c28),
-      baseBellyEmissive: new THREE.Color(0x0e121c),
+      flashUniforms,
       // Erster Blitz erscheint zeitnah (~3–6 s) nach dem Malen, danach alle 10–20 s!
       nextBoltTimer: 3.0 + Math.random() * 3.0,
       flashIntensity: 0
@@ -523,6 +590,10 @@ export class StormCloudSystem {
     this.group.add(boltGroup);
 
     entry.flashIntensity = 1.0;
+    // Zentrum des Wetterleuchtens direkt im Wolkenbauch oberhalb des Blitzaustritts platzieren
+    entry.flashUniforms.uFlashOrigin.value.set(origin.x, origin.y + 2.8, origin.z);
+    entry.flashUniforms.uFlashRadius.value = 13.5 + Math.random() * 3.0;
+    entry.flashUniforms.uFlashIntensity.value = entry.flashIntensity;
 
     this.activeBolts.push({
       group: boltGroup,
