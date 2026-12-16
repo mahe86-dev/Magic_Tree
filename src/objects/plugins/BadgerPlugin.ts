@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -12,6 +13,7 @@ interface SerializedBadgerData {
   y: number;
   z: number;
   facingY: number;
+  scale?: number;
 }
 
 /**
@@ -165,6 +167,7 @@ function buildBadgerInstance(
   root.name = id;
   root.position.set(badgerData.x, badgerData.y, badgerData.z);
   root.rotation.y = badgerData.facingY;
+  root.scale.setScalar(badgerData.scale ?? 1);
 
   const visual = new THREE.Group();
   // Harmonische Größe: etwas größer & stämmiger als der Hase, kleiner als das Rehkitz
@@ -573,6 +576,8 @@ export const BadgerPlugin: SceneObjectPlugin = {
   hint: 'Linie am Boden ziehen (Start = Schwanz → Ende = Kopf), um einen schnüffelnden Dachs auszurichten.',
   category: 'animals',
   placementMode: 'surface-paint',
+  movement: 'ground',
+  canTurn: true,
 
   createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
     const hits = payload.surfaceHits ?? [];
@@ -605,7 +610,8 @@ export const BadgerPlugin: SceneObjectPlugin = {
       x: Number(data.x ?? -1.5),
       y: Number(data.y ?? 0),
       z: Number(data.z ?? 2.2),
-      facingY: Number(data.facingY ?? 0)
+      facingY: Number(data.facingY ?? 0),
+      scale: readScale(data)
     });
   }
 };

@@ -24,6 +24,7 @@ import { SceneManager } from './core/SceneManager';
 import { parseSerializedScene } from './core/sceneValidation';
 import { WindSystem } from './core/WindSystem';
 import { EditOverlay } from './editor/EditOverlay';
+import { ObjectEditor } from './editor/ObjectEditor';
 import {
   mapScreenToSkySpherical,
   mapStrokeToLianaPlacement,
@@ -53,6 +54,7 @@ import { SkySystem } from './environment/SkySystem';
 import type { SnowUniform } from './environment/snowShader';
 import { StormCloudSystem } from './environment/StormCloudSystem';
 import { WeatherSystem } from './environment/WeatherSystem';
+import { readScale } from './objects/objectPose';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
 import { createDefaultClearingStonePayloads } from './objects/plugins/StonePlugins';
@@ -62,6 +64,7 @@ import { generateTreeFromSketch } from './tree/TreeGenerator';
 import type { FoliageStyle, GeneratedTree, TreeSketchData, TreeSpeciesId } from './tree/types';
 import { createFpsDisplay } from './ui/fpsDisplay';
 import { HudController } from './ui/HudController';
+import { ObjectToolbar } from './ui/ObjectToolbar';
 
 const GROUND_ONLY_PLUGIN_IDS = new Set([
   'bluebell',
@@ -173,18 +176,21 @@ function bootstrap(): void {
 
   const syncGrassWithStones = (): void => {
     const stones = objectManager.getInstancesByCategory('stones');
-    const footprints = stones.map((inst) => ({
-      x: Number(inst.data.x ?? inst.anchorPosition.x),
-      z: Number(inst.data.z ?? inst.anchorPosition.z),
-      radiusX: Number(inst.data.radiusX ?? 0.5),
-      radiusZ: Number(inst.data.radiusZ ?? 0.5),
-      rotY: Number(inst.data.rotY ?? 0)
-    }));
+    const footprints = stones.map((inst) => {
+      const scale = readScale(inst.data) ?? 1;
+      return {
+        x: Number(inst.data.x ?? inst.anchorPosition.x),
+        z: Number(inst.data.z ?? inst.anchorPosition.z),
+        radiusX: Number(inst.data.radiusX ?? 0.5) * scale,
+        radiusZ: Number(inst.data.radiusZ ?? 0.5) * scale,
+        rotY: Number(inst.data.rotY ?? 0)
+      };
+    });
     // Auch unter Maulwurfshügeln Grashalme sauber ausblenden
     const animals = objectManager.getInstancesByCategory('animals');
     for (const inst of animals) {
       if (inst.pluginId !== 'mole') continue;
-      const r = Number(inst.data.moundRadius ?? 0.48);
+      const r = Number(inst.data.moundRadius ?? 0.48) * (readScale(inst.data) ?? 1);
       footprints.push({
         x: Number(inst.data.x ?? inst.anchorPosition.x),
         z: Number(inst.data.z ?? inst.anchorPosition.z),
@@ -227,6 +233,7 @@ function bootstrap(): void {
   const publishScene = (): void => {
     state.canUndo = history.canUndo;
     state.canRedo = history.canRedo;
+    objectEditor.refresh();
     state.emit();
     persistScene();
   };
@@ -272,7 +279,7 @@ function bootstrap(): void {
 
   const travelHistory = (direction: 'undo' | 'redo'): void => {
     // Nicht mitten im Strich: Er würde sonst auf einer anderen Szene enden, als er begonnen hat
-    if (editOverlay.isDrawing()) return;
+    if (editOverlay.isDrawing() || objectEditor.isBusy()) return;
     const isUndo = direction === 'undo';
     const result = isUndo ? history.undo() : history.redo();
     if (!result) {
@@ -399,7 +406,7 @@ function bootstrap(): void {
   };
 
   // 2D-Edit-Overlay anbinden
-  const editOverlay = new EditOverlay(overlayCanvas, () => sceneManager.camera, {
+  const editOverlay: EditOverlay = new EditOverlay(overlayCanvas, () => sceneManager.camera, {
     onTreeStrokeComplete(brush, stroke) {
       if (brush === 'canopy') {
         currentSketch = {
@@ -673,7 +680,46 @@ function bootstrap(): void {
       showRemovedToast(`${name} entfernt`, recorded);
     },
 
-    getSkyElementPaths: skyElementPaths
+    getSkyElementPaths: skyElementPaths,
+
+    onMoveToolPointer(phase, pointerId, pt) {
+      if (phase === 'down') objectEditor.pointerDown(pointerId, pt);
+      else if (phase === 'move') objectEditor.pointerMove(pointerId, pt);
+      else if (phase === 'up') objectEditor.pointerUp(pointerId);
+      else objectEditor.cancel();
+    },
+
+    getSelectionMark: () => objectEditor.getMark()
+  });
+
+  const objectEditor: ObjectEditor = new ObjectEditor({
+    objects: objectManager,
+    getCamera: () => sceneManager.camera,
+    getSize: () => editOverlay.getSize(),
+    getTree: () => currentTree,
+    groundMesh: groundClearing.groundMesh,
+    getGroundHeight: (x, z) => groundClearing.getHeightAt(x, z),
+    onCommit(done, undone) {
+      updateObjectMeta();
+      commitStep('objects', done, undone);
+    },
+    onSelectionChange: () => objectToolbar.show(objectEditor.getSelection()),
+    onMessage: (text) => hud.showToast(text)
+  });
+
+  const removeSelectedObject = (): void => {
+    const label = objectEditor.removeSelected();
+    if (!label) return;
+    updateObjectMeta();
+    const recorded = commitStep('objects', `${label} gelöscht`, `${label} wieder da`);
+    showRemovedToast(`${label} gelöscht`, recorded);
+  };
+
+  const objectToolbar = new ObjectToolbar({
+    onNudge: (turn, scaleFactor) => objectEditor.nudge(turn, scaleFactor),
+    onNudgeEnd: () => objectEditor.finishEdit(),
+    onDuplicate: () => objectEditor.duplicate(),
+    onRemove: removeSelectedObject
   });
 
   // HUD-Controller anbinden
@@ -777,7 +823,8 @@ function bootstrap(): void {
 
     onSelectObjectCategory(category) {
       state.objectCategory = category;
-      if (category !== 'all' && state.activeObjectTool !== 'erase') {
+      const isPlacing = state.activeObjectTool !== 'erase' && state.activeObjectTool !== 'move';
+      if (category !== 'all' && isPlacing) {
         const activePlugin = registry.get(state.activeObjectTool);
         if (!activePlugin || activePlugin.category !== category) {
           const firstInCat = registry.getByCategory(category)[0];
@@ -1036,6 +1083,9 @@ function bootstrap(): void {
   const history = new SceneHistory(captureScene());
 
   state.subscribe((snap) => {
+    const isMoveTool =
+      snap.mode === 'edit' && snap.editTab === 'objects' && snap.activeObjectTool === 'move';
+    if (!isMoveTool && objectEditor.getSelection()) objectEditor.select(null);
     hud.render(snap);
     editOverlay.setState(snap);
   });
@@ -1047,8 +1097,13 @@ function bootstrap(): void {
   });
 
   window.addEventListener('keydown', (e) => {
+    if (hud.isDialogOpen()) return;
+    if (objectEditor.getSelection()) {
+      if (e.key === 'Escape') objectEditor.select(null);
+      else if (e.key === 'Delete') removeSelectedObject();
+    }
     const shortcut = getHistoryShortcut(e);
-    if (!shortcut || hud.isDialogOpen()) return;
+    if (!shortcut) return;
     // Strg+Y würde sonst z. B. den Browser-Verlauf öffnen
     e.preventDefault();
     travelHistory(shortcut);
@@ -1083,6 +1138,7 @@ function bootstrap(): void {
     sceneManager.update(dt);
     sceneManager.render();
     editOverlay.render();
+    objectToolbar.place(objectEditor.getMark(), objectEditor.isDragging());
   };
   requestAnimationFrame(animate);
 }

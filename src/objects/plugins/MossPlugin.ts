@@ -122,6 +122,8 @@ export const MossPlugin: SceneObjectPlugin = {
   icon: '🍀',
   category: 'plants',
   placementMode: 'surface-paint',
+  movement: 'fixed',
+  canTurn: false,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const hits = payload.surfaceHits ?? [];

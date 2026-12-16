@@ -7,6 +7,7 @@ import {
   screenToTree2D,
   type ScreenPoint
 } from './ProjectionMapper';
+import type { SelectionMark } from './ObjectEditor';
 import { pickSkyElements, projectSkyPath, type SkyElementPath } from './skyEraser';
 
 export interface EditOverlayCallbacks {
@@ -21,6 +22,9 @@ export interface EditOverlayCallbacks {
   onSkyEraseStrokeComplete: (stroke: ScreenPoint[]) => void;
   /** Himmels-Elemente, die der Radiergummi gerade treffen kann */
   getSkyElementPaths: () => SkyElementPath[];
+  /** Werkzeug „Bewegen“: Es verarbeitet auch mehrere Finger und bekommt sie deshalb direkt */
+  onMoveToolPointer: (phase: 'down' | 'move' | 'up' | 'cancel', pointerId: number, pt: ScreenPoint) => void;
+  getSelectionMark: () => SelectionMark | null;
 }
 
 /**
@@ -65,7 +69,7 @@ export class EditOverlay {
     const active = state.mode === 'edit';
     this.canvas.style.visibility = active ? 'visible' : 'hidden';
     this.canvas.style.pointerEvents = active ? 'auto' : 'none';
-    this.canvas.style.cursor = active ? 'crosshair' : 'default';
+    this.canvas.style.cursor = this.isMoveTool() ? 'grab' : active ? 'crosshair' : 'default';
     if (!active) {
       this.activePointerId = null;
       this.liveScreenStroke = [];
@@ -93,6 +97,11 @@ export class EditOverlay {
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     this.needsRedraw = true;
+  }
+
+  private isMoveTool(): boolean {
+    const state = this.currentState;
+    return state?.mode === 'edit' && state.editTab === 'objects' && state.activeObjectTool === 'move';
   }
 
   /** Wird gerade ein Strich gezeichnet? */
@@ -134,6 +143,7 @@ export class EditOverlay {
       moving = String(performance.now());
     } else if (state.editTab === 'objects') {
       moving = (this.currentSkeleton?.perchPoints ?? []).map((p) => (p.occupiedBy ? 1 : 0)).join('');
+      moving += JSON.stringify(this.callbacks.getSelectionMark());
     }
     return [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, moving].join();
   }
@@ -208,7 +218,9 @@ export class EditOverlay {
     }
 
     // Bei Eule, Spatzen & Eichhörnchen die verfügbaren Ast-Sitzpunkte sanft hervorheben
+    const mark = this.callbacks.getSelectionMark();
     if (
+      mark?.showPerches ||
       state.activeObjectTool === 'owl' ||
       state.activeObjectTool === 'sparrow' ||
       state.activeObjectTool === 'squirrel'
@@ -225,6 +237,18 @@ export class EditOverlay {
         ctx.lineWidth = 1;
         ctx.stroke();
       }
+    }
+
+    if (mark) {
+      ctx.beginPath();
+      ctx.arc(mark.x, mark.y, mark.radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 205, 110, 0.12)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(255, 214, 130, 0.95)';
+      ctx.setLineDash([9, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
     // Aktiver Zeichenstrich des Nutzers
@@ -519,6 +543,14 @@ export class EditOverlay {
     }
   }
 
+  private capturePointer(pointerId: number): void {
+    try {
+      this.canvas.setPointerCapture(pointerId);
+    } catch {
+      // Ignorieren, falls synthetisches Event im Test ohne PointerCapture
+    }
+  }
+
   private bindPointerEvents(): void {
     const getLocalPos = (e: PointerEvent): ScreenPoint => {
       const rect = this.canvas.getBoundingClientRect();
@@ -528,15 +560,17 @@ export class EditOverlay {
     this.canvas.addEventListener('pointerdown', (e) => {
       const state = this.currentState;
       if (!state || state.mode !== 'edit') return;
+      if (this.isMoveTool()) {
+        e.preventDefault();
+        this.capturePointer(e.pointerId);
+        this.callbacks.onMoveToolPointer('down', e.pointerId, getLocalPos(e));
+        return;
+      }
       if (this.activePointerId !== null) return;
 
       e.preventDefault();
       this.activePointerId = e.pointerId;
-      try {
-        this.canvas.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignorieren, falls synthetisches Event im Test ohne PointerCapture
-      }
+      this.capturePointer(e.pointerId);
 
       const pt = getLocalPos(e);
       this.needsRedraw = true;
@@ -556,6 +590,11 @@ export class EditOverlay {
 
     this.canvas.addEventListener('pointermove', (e) => {
       const state = this.currentState;
+      if (this.isMoveTool()) {
+        e.preventDefault();
+        this.callbacks.onMoveToolPointer('move', e.pointerId, getLocalPos(e));
+        return;
+      }
       if (!state || state.mode !== 'edit' || this.activePointerId !== e.pointerId) return;
 
       e.preventDefault();
@@ -580,6 +619,11 @@ export class EditOverlay {
 
     const finishStroke = (e: PointerEvent) => {
       const state = this.currentState;
+      if (this.isMoveTool()) {
+        const phase = e.type === 'pointercancel' ? 'cancel' : 'up';
+        this.callbacks.onMoveToolPointer(phase, e.pointerId, getLocalPos(e));
+        return;
+      }
       if (!state || this.activePointerId !== e.pointerId) return;
 
       this.activePointerId = null;

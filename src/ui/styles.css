@@ -585,6 +585,51 @@ body,
   display: none;
 }
 
+/* Leiste am ausgewählten Objekt (Werkzeug „Bewegen“) */
+.object-toolbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 8;
+  width: max-content;
+  padding: 6px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg-glass-strong);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.object-toolbar[hidden] {
+  display: none;
+}
+
+.object-toolbar.is-dragging {
+  visibility: hidden;
+}
+
+.object-toolbar-title {
+  color: #ffe2a8;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.object-toolbar-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.object-toolbar .btn {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 1.1rem;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
 /* Leistungsanzeige (nur mit „?fps“ in der Adresse) */
 .fps-display {
   position: fixed;

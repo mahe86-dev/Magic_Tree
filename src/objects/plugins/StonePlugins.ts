@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -20,6 +21,7 @@ export interface SerializedStoneData {
   rotY: number;
   /** Optionale 8-Winkel-Silhouettenfaktoren aus der 2D-Zeichnung (0.65..1.45) */
   profile?: number[];
+  scale?: number;
 }
 
 interface StoneStyleDef {
@@ -361,6 +363,7 @@ function buildStoneInstance(
   group.name = id;
   group.position.set(data.x, data.y, data.z);
   group.rotation.y = data.rotY;
+  group.scale.setScalar(data.scale ?? 1);
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -522,6 +525,8 @@ function makeStonePlugin(
     icon,
     category: 'stones',
     placementMode: 'ground-shape',
+    movement: 'ground',
+    canTurn: true,
 
     createFromPlacement(
       instId: string,
@@ -558,7 +563,8 @@ function makeStonePlugin(
         radiusY: Math.max(0.14, Number(raw.radiusY ?? 0.4)),
         radiusZ: Math.max(0.18, Number(raw.radiusZ ?? 0.6)),
         rotY: Number(raw.rotY ?? 0),
-        profile: Array.isArray(raw.profile) ? (raw.profile as number[]) : undefined
+        profile: Array.isArray(raw.profile) ? (raw.profile as number[]) : undefined,
+        scale: readScale(raw)
       };
       return buildStoneInstance(instId, id, variety, seed, data, ctx.snowUniform);
     }

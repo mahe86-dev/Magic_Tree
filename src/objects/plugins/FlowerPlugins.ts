@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
 import { batchSwayingPlants, type SwayingPlant } from '../swayingPlants';
+import { readClusterTurn, turnAroundSpot, type ClusterTurn } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -29,7 +30,8 @@ function buildFlowerInstance(
   pluginId: string,
   kind: FlowerKind,
   seed: number,
-  spots: SerializedFlowerSpot[]
+  spots: SerializedFlowerSpot[],
+  turn: ClusterTurn
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
 
@@ -120,6 +122,7 @@ function buildFlowerInstance(
           pivot.add(leaf);
         }
 
+        turnAroundSpot(pivot, s, turn);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -182,6 +185,7 @@ function buildFlowerInstance(
           pivot.add(leaf);
         }
 
+        turnAroundSpot(pivot, s, turn);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -241,6 +245,7 @@ function buildFlowerInstance(
           pivot.add(leaf);
         }
 
+        turnAroundSpot(pivot, s, turn);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -304,6 +309,7 @@ function buildFlowerInstance(
           bloom.add(petal);
         }
 
+        turnAroundSpot(pivot, s, turn);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -319,7 +325,7 @@ function buildFlowerInstance(
     seed,
     object3D: group,
     anchorPosition: anchorPos,
-    data: { spots },
+    data: { spots, ...turn },
     update(_dt: number, elapsed: number, ctx: ObjectSceneContext) {
       batch.update(elapsed, ctx.wind);
       if (glowMat) {
@@ -348,6 +354,8 @@ function makeFlowerPlugin(
     icon,
     category: 'plants',
     placementMode: 'surface-paint',
+    movement: 'ground',
+    canTurn: true,
 
     createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
       const hits = payload.surfaceHits ?? [];
@@ -357,12 +365,12 @@ function makeFlowerPlugin(
         y: h.position.y,
         z: h.position.z
       }));
-      return buildFlowerInstance(instId, id, kind, seed, spots);
+      return buildFlowerInstance(instId, id, kind, seed, spots, {});
     },
 
     createFromData(instId: string, seed: number, data: Record<string, unknown>) {
       const spots = Array.isArray(data.spots) ? (data.spots as SerializedFlowerSpot[]) : [];
-      return buildFlowerInstance(instId, id, kind, seed, spots);
+      return buildFlowerInstance(instId, id, kind, seed, spots, readClusterTurn(data));
     }
   };
 }

@@ -720,6 +720,8 @@ export const IvyPlugin: SceneObjectPlugin = {
   hint: 'Am Stamm, an Ästen oder über Steine streichen (oder kurz tippen) — Efeu rankt organisch hoch.',
   category: 'plants',
   placementMode: 'surface-paint',
+  movement: 'fixed',
+  canTurn: false,
 
   createFromPlacement(
     id: string,

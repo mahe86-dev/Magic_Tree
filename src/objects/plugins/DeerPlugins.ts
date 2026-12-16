@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -14,6 +15,7 @@ interface SerializedDeerData {
   y: number;
   z: number;
   facingY: number;
+  scale?: number;
 }
 
 function buildDeerInstance(
@@ -28,6 +30,7 @@ function buildDeerInstance(
   root.name = id;
   root.position.set(deerData.x, deerData.y, deerData.z);
   root.rotation.y = deerData.facingY;
+  root.scale.setScalar(deerData.scale ?? 1);
 
   const scale = variant === 'fawn' ? 0.58 : variant === 'doe' ? 0.94 : 1.12;
   const visual = new THREE.Group();
@@ -424,6 +427,8 @@ function makeDeerPlugin(
     icon,
     category: 'animals',
     placementMode: 'surface-paint',
+    movement: 'ground',
+    canTurn: true,
 
     createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
       const hits = payload.surfaceHits ?? [];
@@ -457,7 +462,8 @@ function makeDeerPlugin(
         x: Number(data.x ?? 2),
         y: Number(data.y ?? 0),
         z: Number(data.z ?? 2),
-        facingY: Number(data.facingY ?? 0)
+        facingY: Number(data.facingY ?? 0),
+        scale: readScale(data)
       });
     }
   };

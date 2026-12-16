@@ -187,6 +187,8 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
       icon: '🏮',
       category: 'magic',
       placementMode: 'branch-perch',
+      movement: 'branch',
+      canTurn: false,
       createFromPlacement(id, seed, payload) {
         const pos = payload.perchPoint?.position ?? new THREE.Vector3(0, 3, 0);
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.3, 0.2), new THREE.MeshBasicMaterial());

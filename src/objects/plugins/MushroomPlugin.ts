@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
+import { readClusterTurn, turnAroundSpot, type ClusterTurn } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -136,6 +137,7 @@ function buildGroundMushroomInstance(
   variety: MushroomVariety,
   seed: number,
   spots: SerializedGroundMushroomSpot[],
+  turn: ClusterTurn,
   snowUniform?: SnowUniform
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
@@ -237,6 +239,7 @@ function buildGroundMushroomInstance(
           dot.scale.set(ds, 0.34, ds);
           mGroup.add(dot);
         }
+        turnAroundSpot(mGroup, s, turn);
         group.add(mGroup);
       }
     }
@@ -278,6 +281,7 @@ function buildGroundMushroomInstance(
         mesh.rotateZ(randRange(rng, -0.22, 0.22));
         mesh.scale.setScalar(scale);
         mesh.castShadow = true;
+        turnAroundSpot(mesh, s, turn);
         group.add(mesh);
       }
     }
@@ -322,6 +326,7 @@ function buildGroundMushroomInstance(
         cap.castShadow = true;
         mGroup.add(cap);
 
+        turnAroundSpot(mGroup, s, turn);
         group.add(mGroup);
       }
     }
@@ -336,7 +341,7 @@ function buildGroundMushroomInstance(
     seed,
     object3D: group,
     anchorPosition: anchorPos,
-    data: { spots },
+    data: { spots, ...turn },
     update(_dt: number, elapsed: number, ctx: ObjectSceneContext) {
       if (!glowMat) return;
       const nightBoost = ctx.isNight() ? 1.0 : 0.2;
@@ -364,6 +369,8 @@ function makeMushroomPlugin(
     icon,
     category: 'mushrooms',
     placementMode: 'surface-paint',
+    movement: 'ground',
+    canTurn: true,
 
     createFromPlacement(
       instId: string,
@@ -391,7 +398,7 @@ function makeMushroomPlugin(
           });
         }
       }
-      return buildGroundMushroomInstance(instId, id, variety, seed, thinned, ctx.snowUniform);
+      return buildGroundMushroomInstance(instId, id, variety, seed, thinned, {}, ctx.snowUniform);
     },
 
     createFromData(
@@ -401,7 +408,15 @@ function makeMushroomPlugin(
       ctx: ObjectSceneContext
     ) {
       const spots = Array.isArray(data.spots) ? (data.spots as SerializedGroundMushroomSpot[]) : [];
-      return buildGroundMushroomInstance(instId, id, variety, seed, spots, ctx.snowUniform);
+      return buildGroundMushroomInstance(
+        instId,
+        id,
+        variety,
+        seed,
+        spots,
+        readClusterTurn(data),
+        ctx.snowUniform
+      );
     },
 
     adaptDataToTree(data, _seed, change) {

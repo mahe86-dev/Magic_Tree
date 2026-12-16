@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -12,6 +13,7 @@ interface SerializedRabbitData {
   y: number;
   z: number;
   facingY: number;
+  scale?: number;
 }
 
 const RABBIT_COATS = [0xc9a37e, 0xba9470, 0xd4b696, 0xb29a84];
@@ -27,6 +29,7 @@ function buildRabbitInstance(
   root.name = id;
   root.position.set(rabbitData.x, rabbitData.y, rabbitData.z);
   root.rotation.y = rabbitData.facingY;
+  root.scale.setScalar(rabbitData.scale ?? 1);
 
   const visual = new THREE.Group();
   // Harmonische Größe neben Pilzen, Blumen, Steinen und Rehkitzen
@@ -406,6 +409,8 @@ export const RabbitPlugin: SceneObjectPlugin = {
   hint: 'Linie am Boden ziehen (Start = Schwanz → Ende = Kopf), um einen putzigen Hasen auszurichten.',
   category: 'animals',
   placementMode: 'surface-paint',
+  movement: 'ground',
+  canTurn: true,
 
   createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
     const hits = payload.surfaceHits ?? [];
@@ -438,7 +443,8 @@ export const RabbitPlugin: SceneObjectPlugin = {
       x: Number(data.x ?? 1.5),
       y: Number(data.y ?? 0),
       z: Number(data.z ?? 2.2),
-      facingY: Number(data.facingY ?? 0)
+      facingY: Number(data.facingY ?? 0),
+      scale: readScale(data)
     });
   }
 };

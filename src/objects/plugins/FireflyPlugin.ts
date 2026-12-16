@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -17,6 +18,7 @@ interface SerializedFireflyData {
   /** Drehung der Zone um die Hochachse (Blickrichtung beim Malen) */
   rotY?: number;
   count: number;
+  scale?: number;
 }
 
 interface FireflyBug {
@@ -62,7 +64,9 @@ function buildFireflyInstance(
       randRange(rng, -zone.rx, zone.rx),
       randRange(rng, -zone.ry, zone.ry),
       randRange(rng, -zone.rz, zone.rz)
-    ).applyAxisAngle(upAxis, rotY);
+    )
+      .multiplyScalar(zone.scale ?? 1)
+      .applyAxisAngle(upAxis, rotY);
     mesh.position.copy(anchor).add(baseOffset);
     group.add(mesh);
 
@@ -125,6 +129,8 @@ export const FireflyPlugin: SceneObjectPlugin = {
   icon: '✨',
   category: 'magic',
   placementMode: 'volume-zone',
+  movement: 'air',
+  canTurn: true,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload) {
     const z = payload.volumeZone;
@@ -151,7 +157,8 @@ export const FireflyPlugin: SceneObjectPlugin = {
       ry: Number(data.ry ?? 1.6),
       rz: Number(data.rz ?? 2),
       rotY: Number(data.rotY ?? 0),
-      count: Number(data.count ?? 20)
+      count: Number(data.count ?? 20),
+      scale: readScale(data)
     };
     return buildFireflyInstance(id, seed, zone);
   }

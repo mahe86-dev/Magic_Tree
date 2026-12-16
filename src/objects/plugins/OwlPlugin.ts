@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PerchPoint, TreeSkeleton } from '../../tree/types';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -295,6 +296,8 @@ export const OwlPlugin: SceneObjectPlugin = {
   icon: '🦉',
   category: 'animals',
   placementMode: 'branch-perch',
+  movement: 'branch',
+  canTurn: true,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const perch = payload.perchPoint;
@@ -318,7 +321,7 @@ export const OwlPlugin: SceneObjectPlugin = {
       y: Number(data.y ?? 4),
       z: Number(data.z ?? 0),
       facingY: Number(data.facingY ?? 0),
-      scale: Number(data.scale ?? 0.92)
+      scale: readScale(data) ?? 0.92
     };
     return buildOwlInstance(id, seed, owlData, ctx);
   }

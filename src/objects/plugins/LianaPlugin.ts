@@ -238,6 +238,8 @@ export const LianaPlugin: SceneObjectPlugin = {
   icon: '🌱',
   category: 'plants',
   placementMode: 'branch-stroke',
+  movement: 'fixed',
+  canTurn: false,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload) {
     const anchors: SerializedVineAnchor[] = (payload.branchAnchors ?? []).map((h) => ({

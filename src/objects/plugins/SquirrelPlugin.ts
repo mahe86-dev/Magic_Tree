@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PerchPoint, TreeSkeleton } from '../../tree/types';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -13,6 +14,7 @@ interface SerializedSquirrelData {
   y: number;
   z: number;
   furVariant: number;
+  scale?: number;
 }
 
 function buildSquirrelInstance(
@@ -25,6 +27,7 @@ function buildSquirrelInstance(
   const root = new THREE.Group();
   root.name = id;
   root.position.set(squirrelData.x, squirrelData.y, squirrelData.z);
+  root.scale.setScalar(squirrelData.scale ?? 1);
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -448,6 +451,8 @@ export const SquirrelPlugin: SceneObjectPlugin = {
   icon: '🐿️',
   category: 'animals',
   placementMode: 'branch-perch',
+  movement: 'branch',
+  canTurn: false,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const skel = ctx.getSkeleton();
@@ -473,7 +478,8 @@ export const SquirrelPlugin: SceneObjectPlugin = {
       x: Number(data.x ?? 0),
       y: Number(data.y ?? 3.5),
       z: Number(data.z ?? 0),
-      furVariant: Number(data.furVariant ?? 0)
+      furVariant: Number(data.furVariant ?? 0),
+      scale: readScale(data)
     };
     return buildSquirrelInstance(id, seed, sqData, ctx);
   }

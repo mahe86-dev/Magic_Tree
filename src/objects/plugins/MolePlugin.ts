@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -13,6 +14,7 @@ interface SerializedMoleData {
   y: number;
   z: number;
   facingY: number;
+  scale?: number;
   moundRadius: number;
 }
 
@@ -113,6 +115,7 @@ function buildMoleInstance(
   root.name = id;
   root.position.set(moleData.x, moleData.y, moleData.z);
   root.rotation.y = moleData.facingY;
+  root.scale.setScalar(moleData.scale ?? 1);
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -541,6 +544,8 @@ export const MolePlugin: SceneObjectPlugin = {
   hint: 'Auf den Boden tippen oder Linie ziehen (Blickrichtung) — es entsteht ein Erdhügelchen mit herausschauendem Maulwurf.',
   category: 'animals',
   placementMode: 'surface-paint',
+  movement: 'ground',
+  canTurn: true,
 
   createFromPlacement(
     instId: string,
@@ -597,7 +602,8 @@ export const MolePlugin: SceneObjectPlugin = {
         y: Number(data.y ?? 0),
         z: Number(data.z ?? 2.6),
         facingY: Number(data.facingY ?? 0),
-        moundRadius: Number(data.moundRadius ?? 0.48)
+        moundRadius: Number(data.moundRadius ?? 0.48),
+        scale: readScale(data)
       },
       ctx.snowUniform
     );

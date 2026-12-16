@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PerchPoint, TreeSkeleton } from '../../tree/types';
 import { createRng, randRange } from '../../utils/rng';
+import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -13,6 +14,7 @@ interface SerializedSparrowData {
   y: number;
   z: number;
   colorVariant: number;
+  scale?: number;
 }
 
 function buildSparrowInstance(
@@ -25,6 +27,7 @@ function buildSparrowInstance(
   const root = new THREE.Group();
   root.name = id;
   root.position.set(sparrowData.x, sparrowData.y, sparrowData.z);
+  root.scale.setScalar(sparrowData.scale ?? 1);
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -273,6 +276,8 @@ export const SparrowPlugin: SceneObjectPlugin = {
   icon: '🐦',
   category: 'animals',
   placementMode: 'tree-roam',
+  movement: 'branch',
+  canTurn: false,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const skel = ctx.getSkeleton();
@@ -298,7 +303,8 @@ export const SparrowPlugin: SceneObjectPlugin = {
       x: Number(data.x ?? 0),
       y: Number(data.y ?? 4),
       z: Number(data.z ?? 0),
-      colorVariant: Number(data.colorVariant ?? 0)
+      colorVariant: Number(data.colorVariant ?? 0),
+      scale: readScale(data)
     };
     return buildSparrowInstance(id, seed, sparrowData, ctx);
   }

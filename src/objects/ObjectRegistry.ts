@@ -44,6 +44,8 @@ export class SceneObjectManager {
   public readonly group = new THREE.Group();
   private instances: PlacedObjectInstance[] = [];
   private nextId = 1;
+  /** Dieses Objekt hält still, z. B. damit ein gerade ausgewählter Spatz nicht wegfliegt */
+  public pausedId: string | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -67,6 +69,44 @@ export class SceneObjectManager {
     this.instances.push(inst);
     this.group.add(inst.object3D);
     return inst;
+  }
+
+  /** Setzt ein weiteres Objekt mit vorhandenen Daten in die Szene (Verdoppeln). */
+  public spawnFromData(
+    pluginId: string,
+    seed: number,
+    data: Record<string, unknown>
+  ): PlacedObjectInstance | null {
+    const inst =
+      this.registry.get(pluginId)?.createFromData(this.createUniqueId(pluginId), seed, data, this.ctx) ??
+      null;
+    if (!inst) return null;
+    this.instances.push(inst);
+    this.group.add(inst.object3D);
+    return inst;
+  }
+
+  /** Baut ein Objekt mit geänderten Daten (Platz, Richtung, Größe) an derselben Stelle der Liste neu auf. */
+  public replaceData(id: string, data: Record<string, unknown>): PlacedObjectInstance | null {
+    const index = this.instances.findIndex((i) => i.id === id);
+    const old = this.instances[index];
+    const plugin = old && this.registry.get(old.pluginId);
+    if (!plugin) return null;
+    // Zuerst das Alte entfernen: Es gibt dabei seinen Sitzplatz frei, den das Neue übernehmen darf
+    this.removeAt(index);
+    const inst = plugin.createFromData(id, old.seed, data, this.ctx);
+    if (!inst) return null;
+    this.instances.splice(index, 0, inst);
+    this.group.add(inst.object3D);
+    return inst;
+  }
+
+  public getById(id: string): PlacedObjectInstance | null {
+    return this.instances.find((i) => i.id === id) ?? null;
+  }
+
+  public getAll(): readonly PlacedObjectInstance[] {
+    return this.instances;
   }
 
   public removeById(id: string): boolean {
@@ -143,7 +183,7 @@ export class SceneObjectManager {
 
   public update(dt: number, elapsed: number): void {
     for (const inst of this.instances) {
-      inst.update?.(dt, elapsed, this.ctx);
+      if (inst.id !== this.pausedId) inst.update?.(dt, elapsed, this.ctx);
     }
   }
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
+import { readClusterTurn, turnAroundSpot, type ClusterTurn } from '../objectPose';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -72,6 +73,7 @@ function buildTreeMushroomInstance(
   id: string,
   seed: number,
   spots: SerializedShelfSpot[],
+  turn: ClusterTurn,
   snowUniform?: SnowUniform
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
@@ -153,6 +155,7 @@ function buildTreeMushroomInstance(
       rim.scale.set(1.22, 1.0, 0.96);
       shelfGroup.add(rim);
 
+      turnAroundSpot(shelfGroup, s, turn);
       group.add(shelfGroup);
     }
   }
@@ -166,7 +169,7 @@ function buildTreeMushroomInstance(
     seed,
     object3D: group,
     anchorPosition: anchorPos,
-    data: { spots },
+    data: { spots, ...turn },
     update(_dt: number, elapsed: number, ctx: ObjectSceneContext) {
       const nightFactor = ctx.isNight() ? 0.65 : 0.1;
       const pulse = 0.8 + Math.sin(elapsed * 1.5 + phase) * 0.2;
@@ -188,6 +191,8 @@ export const TreeMushroomPlugin: SceneObjectPlugin = {
   icon: '🪵',
   category: 'mushrooms',
   placementMode: 'surface-paint',
+  movement: 'bark',
+  canTurn: false,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const hits = payload.surfaceHits ?? [];
@@ -210,12 +215,12 @@ export const TreeMushroomPlugin: SceneObjectPlugin = {
         });
       }
     }
-    return buildTreeMushroomInstance(id, seed, spots, ctx.snowUniform);
+    return buildTreeMushroomInstance(id, seed, spots, {}, ctx.snowUniform);
   },
 
   createFromData(id: string, seed: number, data: Record<string, unknown>, ctx: ObjectSceneContext) {
     const spots = Array.isArray(data.spots) ? (data.spots as SerializedShelfSpot[]) : [];
-    return buildTreeMushroomInstance(id, seed, spots, ctx.snowUniform);
+    return buildTreeMushroomInstance(id, seed, spots, readClusterTurn(data), ctx.snowUniform);
   },
 
   adaptDataToTree(data, _seed, change) {

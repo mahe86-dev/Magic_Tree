@@ -398,7 +398,9 @@ export function mapTapToPerchPoint(
   camera: THREE.Camera,
   width: number,
   height: number,
-  preferUnoccupied = true
+  preferUnoccupied = true,
+  /** Der eigene Sitzplatz gilt beim Umsetzen eines Tieres als frei */
+  ownId: string | null = null
 ): PerchPoint | null {
   if (skeleton.perchPoints.length === 0) return null;
 
@@ -408,7 +410,7 @@ export function mapTapToPerchPoint(
     let bestDist = Infinity;
 
     for (const perch of skeleton.perchPoints) {
-      if (onlyFree && perch.occupiedBy !== null) continue;
+      if (onlyFree && perch.occupiedBy !== null && perch.occupiedBy !== ownId) continue;
       const proj = projectWorldToScreen(perch.position, camera, width, height);
       const dist = Math.hypot(proj.x - pt.x, proj.y - pt.y);
       const score = dist + proj.z * 10;

@@ -19,6 +19,9 @@ export type PlacementMode =
   | 'volume-zone'
   | 'ground-shape';
 
+/** Wo das Werkzeug „Bewegen“ ein Objekt hinsetzen darf; 'fixed' = fest verwachsen, nur entfernbar */
+export type ObjectMovement = 'ground' | 'branch' | 'bark' | 'air' | 'fixed';
+
 export type ObjectCategory = 'animals' | 'mushrooms' | 'plants' | 'stones' | 'magic';
 
 export interface PlacementPayload {
@@ -60,6 +63,9 @@ export interface SceneObjectPlugin {
   icon: string;
   category: ObjectCategory;
   placementMode: PlacementMode;
+  movement: ObjectMovement;
+  /** false = richtet sich selbst aus (Spatz, Eichhörnchen) oder nach der Rinde (Baumpilz) */
+  canTurn: boolean;
   /** Erzeugt eine Instanz aus einer interaktiven 2D-Edit-Eingabe */
   createFromPlacement(
     id: string,

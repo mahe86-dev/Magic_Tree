@@ -84,7 +84,7 @@ export interface AppStateSnapshot {
   treeBrush: TreeBrushMode;
   treeSeed: number;
   objectCategory: BaukastenFilterCategory;
-  activeObjectTool: string; // pluginId or 'erase'
+  activeObjectTool: string; // pluginId, 'move' oder 'erase'
   editAngleDeg: number; // 0..360
   skyCategory: SkyCategory;
   skyTool: SkyTool;

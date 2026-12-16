@@ -119,6 +119,8 @@ export class HudController {
   private dockOffsetX = 0;
   private dockOffsetY = 0;
   private dockCollapsed = false;
+  /** Vom Werkzeug „Bewegen“ eingeklappt, nicht von Hand: öffnet sich beim Bereichswechsel wieder */
+  private dockCollapsedForMoving = false;
   // 3D-Ansicht: auf schmalen Mobilbildschirmen standardmäßig eingeklappt für maximale Sicht!
   private viewMenuExpanded = typeof window !== 'undefined' ? window.innerWidth >= 820 : true;
   private lastState: AppStateSnapshot | null = null;
@@ -512,7 +514,10 @@ export class HudController {
         this.createBtn(
           t.label,
           state.editTab === t.id ? 'active' : '',
-          () => this.actions.onSelectEditTab(t.id)
+          () => {
+            if (this.dockCollapsedForMoving && t.id !== state.editTab) this.setDockCollapsed(false);
+            this.actions.onSelectEditTab(t.id);
+          }
         )
       );
     }
@@ -600,7 +605,7 @@ export class HudController {
     collapseBtn.title = this.dockCollapsed ? 'Werkzeuge anzeigen' : 'Werkzeuge aus dem Weg klappen';
     collapseBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
     collapseBtn.addEventListener('click', () => {
-      this.dockCollapsed = !this.dockCollapsed;
+      this.setDockCollapsed(!this.dockCollapsed);
       if (this.lastState) this.render(this.lastState);
     });
     btns.appendChild(collapseBtn);
@@ -654,6 +659,11 @@ export class HudController {
     header.addEventListener('pointercancel', endDrag);
 
     return header;
+  }
+
+  private setDockCollapsed(collapsed: boolean, forMoving = false): void {
+    this.dockCollapsed = collapsed;
+    this.dockCollapsedForMoving = collapsed && forMoving;
   }
 
   private applyDockTransform(dock: HTMLElement): void {
@@ -751,6 +761,18 @@ export class HudController {
         ? this.registry.getAll()
         : this.registry.getByCategory(state.objectCategory);
 
+    toolsRow.appendChild(
+      this.createBtn(
+        '✋ Bewegen',
+        state.activeObjectTool === 'move' ? 'active' : '',
+        () => {
+          // Das offene Dock verdeckt genau den Waldboden, auf dem die meisten Objekte stehen
+          this.setDockCollapsed(true, true);
+          this.actions.onSelectObjectTool('move');
+        },
+        'Platzierte Objekte verschieben, drehen, vergrößern, verdoppeln oder löschen'
+      )
+    );
     for (const plugin of plugins) {
       toolsRow.appendChild(
         this.createBtn(
@@ -992,6 +1014,11 @@ export class HudController {
     if (state.editTab === 'objects') {
       if (state.activeObjectTool === 'erase') {
         return 'Streiche über ein platziertes Objekt auf dem Baum, um es zu entfernen.';
+      }
+      if (state.activeObjectTool === 'move') {
+        return window.matchMedia('(pointer: coarse)').matches
+          ? '✋ Tippe ein Objekt an und zieh es an seinen neuen Platz. Mit zwei Fingern drehst du es und änderst die Größe.'
+          : '✋ Klicke ein Objekt an und zieh es an seinen neuen Platz. Drehen und Größe findest du in der Leiste daneben.';
       }
       const plugin = this.registry.get(state.activeObjectTool);
       return plugin ? `${plugin.icon} ${plugin.hint}` : 'Wähle ein Element aus dem Baukasten.';
