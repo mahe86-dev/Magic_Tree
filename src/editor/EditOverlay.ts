@@ -41,6 +41,10 @@ export class EditOverlay {
   private currentSketch: TreeSketchData = { canopyStrokes: [], trunkStrokes: [] };
   private currentSkeleton: TreeSkeleton | null = null;
 
+  /** Ohne Änderung bleibt das letzte Bild stehen; ständiges Neuzeichnen bremst vor allem Handys. */
+  private needsRedraw = true;
+  private drawnView = '';
+
   constructor(
     public readonly canvas: HTMLCanvasElement,
     private readonly getCamera: () => THREE.Camera,
@@ -57,7 +61,9 @@ export class EditOverlay {
 
   public setState(state: AppStateSnapshot): void {
     this.currentState = state;
+    this.needsRedraw = true;
     const active = state.mode === 'edit';
+    this.canvas.style.visibility = active ? 'visible' : 'hidden';
     this.canvas.style.pointerEvents = active ? 'auto' : 'none';
     this.canvas.style.cursor = active ? 'crosshair' : 'default';
     if (!active) {
@@ -69,10 +75,12 @@ export class EditOverlay {
 
   public setSketch(sketch: TreeSketchData): void {
     this.currentSketch = sketch;
+    this.needsRedraw = true;
   }
 
   public setSkeleton(skeleton: TreeSkeleton | null): void {
     this.currentSkeleton = skeleton;
+    this.needsRedraw = true;
   }
 
   public resize(): void {
@@ -84,6 +92,7 @@ export class EditOverlay {
     this.canvas.height = Math.max(1, Math.floor(this.height * this.dpr));
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
+    this.needsRedraw = true;
   }
 
   /** Wird gerade ein Strich gezeichnet? */
@@ -96,14 +105,18 @@ export class EditOverlay {
   }
 
   public render(): void {
-    const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.clearRect(0, 0, this.width, this.height);
-
     const state = this.currentState;
     if (!state || state.mode !== 'edit') return;
 
     const camera = this.getCamera();
+    const view = this.describeView(camera, state);
+    if (!this.needsRedraw && view === this.drawnView) return;
+    this.needsRedraw = false;
+    this.drawnView = view;
+
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
 
     if (state.editTab === 'tree') {
       this.renderTreeSketchMode(ctx, camera, state);
@@ -112,6 +125,17 @@ export class EditOverlay {
     } else if (state.editTab === 'sky') {
       this.renderSkyEditMode(ctx, state);
     }
+  }
+
+  /** Alles, was sich ohne eigenen Aufruf ändern kann: Kameraposition, schwebende Wolken, besetzte Äste */
+  private describeView(camera: THREE.Camera, state: AppStateSnapshot): string {
+    let moving = '';
+    if (state.editTab === 'sky' && state.skyTool === 'erase') {
+      moving = String(performance.now());
+    } else if (state.editTab === 'objects') {
+      moving = (this.currentSkeleton?.perchPoints ?? []).map((p) => (p.occupiedBy ? 1 : 0)).join('');
+    }
+    return [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, moving].join();
   }
 
   private renderTreeSketchMode(
@@ -515,6 +539,7 @@ export class EditOverlay {
       }
 
       const pt = getLocalPos(e);
+      this.needsRedraw = true;
       this.liveScreenStroke = [pt];
 
       if (state.editTab === 'tree') {
@@ -537,6 +562,7 @@ export class EditOverlay {
       const pt = getLocalPos(e);
       const prev = this.liveScreenStroke[this.liveScreenStroke.length - 1];
       if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 4) {
+        this.needsRedraw = true;
         this.liveScreenStroke.push(pt);
 
         if (state.editTab === 'tree') {
@@ -557,6 +583,7 @@ export class EditOverlay {
       if (!state || this.activePointerId !== e.pointerId) return;
 
       this.activePointerId = null;
+      this.needsRedraw = true;
       const screenStroke = [...this.liveScreenStroke];
       const treeStroke = [...this.liveTreeStroke];
       this.liveScreenStroke = [];

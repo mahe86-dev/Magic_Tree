@@ -60,6 +60,7 @@ import type { PlacementPayload } from './objects/types';
 import { createPresetSketch, SPECIES_CONFIGS } from './tree/species';
 import { generateTreeFromSketch } from './tree/TreeGenerator';
 import type { FoliageStyle, GeneratedTree, TreeSketchData, TreeSpeciesId } from './tree/types';
+import { createFpsDisplay } from './ui/fpsDisplay';
 import { HudController } from './ui/HudController';
 
 const GROUND_ONLY_PLUGIN_IDS = new Set([
@@ -1057,8 +1058,15 @@ function bootstrap(): void {
   document.addEventListener('visibilitychange', () => audioEngine.setPaused(document.hidden));
 
   const clock = new THREE.Clock();
-  const animate = (): void => {
+  const showFps = new URLSearchParams(location.search).has('fps')
+    ? createFpsDisplay(sceneManager.renderer)
+    : null;
+  let lastFrameAt = performance.now();
+  const animate = (now: number): void => {
     requestAnimationFrame(animate);
+    sceneManager.reportFrameTime(now - lastFrameAt);
+    showFps?.(now - lastFrameAt);
+    lastFrameAt = now;
     const dt = Math.min(clock.getDelta(), 0.05);
     wind.update(dt);
     skySystem.update(wind.elapsed);
@@ -1076,7 +1084,7 @@ function bootstrap(): void {
     sceneManager.render();
     editOverlay.render();
   };
-  animate();
+  requestAnimationFrame(animate);
 }
 
 function spawnEnchantedStarterObjects(

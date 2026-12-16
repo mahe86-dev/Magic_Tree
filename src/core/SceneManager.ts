@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { FrameGovernor } from './FrameGovernor';
 import { PostProcessing } from './PostProcessing';
 
 export interface CameraTargetState {
@@ -32,6 +33,12 @@ export class SceneManager {
   private savedViewTarget = new THREE.Vector3(0, 4.2, 0);
   private getGroundHeight: ((x: number, z: number) => number) | null = null;
 
+  private readonly maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  private readonly frameGovernor = new FrameGovernor(() => this.resize());
+  /** Auf Handys genügt es, die Schatten in jedem zweiten Bild neu zu zeichnen: Nur Tiere & Blumen bewegen sich. */
+  private readonly shadowInterval = window.matchMedia('(pointer: coarse)').matches ? 2 : 1;
+  private frameCount = 0;
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.scene = new THREE.Scene();
@@ -45,14 +52,15 @@ export class SceneManager {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: true // Für PNG-Screenshots direkt aus dem Canvas
+      // Geglättet wird im Szenenbild (siehe PostProcessing); hier landet nur noch das fertige Bild
+      antialias: false,
+      powerPreference: 'high-performance'
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(this.maxPixelRatio);
     this.renderer.setSize(width, height, false);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
 
@@ -68,7 +76,7 @@ export class SceneManager {
     this.controls.enablePan = false;
     this.controls.update();
 
-    this.postProcessing = new PostProcessing(this.renderer, this.scene, this.camera, width, height);
+    this.postProcessing = new PostProcessing(this.renderer, width, height);
   }
 
   public setGroundHeightProvider(fn: (x: number, z: number) => number): void {
@@ -143,8 +151,13 @@ export class SceneManager {
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    const pixelRatio = Math.min(
+      this.maxPixelRatio,
+      Math.max(0.75, this.maxPixelRatio * this.frameGovernor.resolutionScale)
+    );
+    this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(width, height, false);
-    this.postProcessing.resize(width, height);
+    this.postProcessing.resize(width, height, pixelRatio);
 
     if (this.isEditCamera) {
       this.updateEditCamera(THREE.MathUtils.radToDeg(this.editAngleRad), this.editZoomForSky);
@@ -192,7 +205,13 @@ export class SceneManager {
     }
   }
 
+  /** Meldet die Dauer des letzten Bildes; auf langsamen Geräten sinkt daraufhin die Auflösung. */
+  public reportFrameTime(frameMs: number): void {
+    this.frameGovernor.frame(frameMs);
+  }
+
   public render(): void {
+    this.renderer.shadowMap.needsUpdate = this.frameCount++ % this.shadowInterval === 0;
     this.postProcessing.render(this.renderer, this.scene, this.camera);
   }
 
