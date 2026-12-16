@@ -11,6 +11,8 @@ Eine rein code-basierte 3D-Web-App (Vite + TypeScript + Three.js) ohne externe T
   - **Pflanzen:** Lianen (hängend oder als Girlandenbögen zwischen Ästen), Efeu (rankt organisch an Baumstamm, Ästen & Steinen hoch), feines Moos (auf Baum, Boden & Steinen), Glockenblume, Sonnenblume, Märchen-Tulpe, Margerite
   - **Steine:** Granit, Basalt, Sandstein, Kalkstein und Quarz-Fels (Größe & Form frei über die gezeichnete Fläche modellierbar, inkl. Schnee- & Moosbewuchs)
   - **Magie:** Leuchtende Glühwürmchen-Schwärme
+- **Objekte bearbeiten:** Mit „✋ Bewegen“ platzierte Objekte antippen, ziehen, drehen, vergrößern/verkleinern, verdoppeln und löschen — per Leiste oder mit zwei Fingern.
+- **Rückgängig & Wiederholen:** Ein gemeinsamer Verlauf (50 Schritte) für Baum, Baukasten und Himmel.
 - **Himmel, Wetter & Effekte (5 Kategorien):** *Himmelskörper* (Sonne/Mond mit dynamischem 3D-Licht), *Tageszeit* (Mondnacht, Dämmerung, Morgenlicht, Märchen-Tag), *Wetter* (Regen & Schnee inkl. sanft verschneiter Landschaft), *Bewölkung* (Wolken, dunkle Gewitterwolken mit alle 10–20 s gegabelten Hintergrund-Blitzen + fernem Donner & Nebelschwaden) sowie *Effekte* (Regenbögen & tanzende Nordlichter in 4 wählbaren Farbgebungen).
 - **Atmosphärische Klangwelt (mit Lautstärke- & Stumm-Regler):** Prozedural generierte, mystisch-beruhigende Harfen-/Celesta- & Pad-Melodie (reagiert auf Tag & Nacht), dezentes Wind- und Regenrauschen sowie vereinzelte, asset-abhängige Waldgeräusche für geladene Tiere (Eule, Spatzen, Eichhörnchen, Rehe, Maulwurf, Dachs — erzeugt mit Stable Audio SFX).
 - **Speichern & Export:** Automatisches Speichern im Browser (`localStorage`), PNG-Screenshot sowie JSON-Export/-Import.
@@ -30,6 +32,10 @@ npm run build
 ## Baukasten erweitern
 Alle Baukasten-Elemente nutzen das Plugin-Interface `SceneObjectPlugin` in `src/objects/types.ts`.
 Für ein neues Objekt einfach eine neue Datei unter `src/objects/plugins/` anlegen und in `src/objects/plugins/index.ts` registrieren – es erscheint automatisch in der passenden Kategorie im UI.
+`movement` und `canTurn` legen fest, wohin sich das Objekt ziehen und ob es sich drehen lässt. Größe und Drehung stehen in den gespeicherten Daten (siehe `src/objects/objectPose.ts`).
+
+## Leistung messen
+Mit `?fps` am Ende der Adresse zeigt die App unten Bildrate, längstes Einzelbild, Auflösung und Grafikchip an.
 
 ## Deployment auf GitHub Pages
 Der Workflow `.github/workflows/deploy.yml` testet, baut und veröffentlicht die App automatisch bei jedem Push auf den Branch `main`:
