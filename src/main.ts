@@ -910,6 +910,9 @@ function bootstrap(): void {
     hud.render(state.getSnapshot());
   });
 
+  // Im Hintergrund stoppt der Browser nur das Bild, der Ton liefe sonst weiter
+  document.addEventListener('visibilitychange', () => audioEngine.setPaused(document.hidden));
+
   const clock = new THREE.Clock();
   const animate = (): void => {
     requestAnimationFrame(animate);

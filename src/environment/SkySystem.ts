@@ -12,6 +12,7 @@ interface MoodPalette {
   hemiSky: THREE.Color;
   hemiGround: THREE.Color;
   hemiIntensity: number;
+  /** Aufhelllicht gegenüber von Sonne/Mond: hält die Schattenseite des Baums lesbar */
   rimColor: THREE.Color;
   rimIntensity: number;
   starIntensity: number;
@@ -29,12 +30,12 @@ const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
     fog: new THREE.Color(0x14223a),
     fogDensity: 0.015,
     lightColor: new THREE.Color(0xb8d4ff),
-    lightIntensity: 1.55,
+    lightIntensity: 1.8,
     hemiSky: new THREE.Color(0x4b6fa8),
     hemiGround: new THREE.Color(0x13221d),
-    hemiIntensity: 0.72,
+    hemiIntensity: 0.85,
     rimColor: new THREE.Color(0x6ad6c8),
-    rimIntensity: 0.55,
+    rimIntensity: 1.0,
     starIntensity: 1.0,
     haloColor: new THREE.Color(0xc8e4ff),
     cloudTint: new THREE.Color(0x6a86b0),
@@ -48,12 +49,12 @@ const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
     fog: new THREE.Color(0x3a2544),
     fogDensity: 0.0135,
     lightColor: new THREE.Color(0xffa970),
-    lightIntensity: 2.1,
+    lightIntensity: 2.5,
     hemiSky: new THREE.Color(0x9b6496),
     hemiGround: new THREE.Color(0x211e2b),
-    hemiIntensity: 0.78,
+    hemiIntensity: 0.9,
     rimColor: new THREE.Color(0xffc978),
-    rimIntensity: 0.65,
+    rimIntensity: 1.35,
     starIntensity: 0.45,
     haloColor: new THREE.Color(0xffb86b),
     cloudTint: new THREE.Color(0xf4a082),
@@ -67,12 +68,12 @@ const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
     fog: new THREE.Color(0x8fa1ba),
     fogDensity: 0.011,
     lightColor: new THREE.Color(0xffe1b8),
-    lightIntensity: 2.35,
+    lightIntensity: 2.9,
     hemiSky: new THREE.Color(0xb7d0ee),
     hemiGround: new THREE.Color(0x2d4233),
-    hemiIntensity: 0.92,
+    hemiIntensity: 1.0,
     rimColor: new THREE.Color(0xffe8b0),
-    rimIntensity: 0.45,
+    rimIntensity: 1.5,
     starIntensity: 0.08,
     haloColor: new THREE.Color(0xffe5b0),
     cloudTint: new THREE.Color(0xffe4cc),
@@ -86,12 +87,12 @@ const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
     fog: new THREE.Color(0x9bc9d6),
     fogDensity: 0.0095,
     lightColor: new THREE.Color(0xfff5db),
-    lightIntensity: 2.6,
+    lightIntensity: 3.4,
     hemiSky: new THREE.Color(0xb5e1ff),
     hemiGround: new THREE.Color(0x365239),
-    hemiIntensity: 1.0,
+    hemiIntensity: 1.05,
     rimColor: new THREE.Color(0xd2f7e8),
-    rimIntensity: 0.35,
+    rimIntensity: 1.8,
     starIntensity: 0.0,
     haloColor: new THREE.Color(0xfff3c4),
     cloudTint: new THREE.Color(0xf8fbff),
@@ -258,7 +259,7 @@ export class SkySystem {
     this.hemiLight = new THREE.HemisphereLight(0x4b6fa8, 0x13221d, 0.72);
     this.group.add(this.hemiLight);
 
-    // Mystisches Rand-/Gegenlicht für plastische Märchen-Silhouette
+    // Aufhelllicht ohne eigenen Schatten für die sonnenabgewandte Seite
     this.rimLight = new THREE.DirectionalLight(0x6ad6c8, 0.55);
     this.rimLight.position.set(-10, 8, 12);
     this.group.add(this.rimLight);
@@ -328,7 +329,7 @@ export class SkySystem {
     this.hemiLight.groundColor.copy(palette.hemiGround);
     this.hemiLight.intensity = palette.hemiIntensity;
 
-    // Gegenlicht leicht versetzt auf gegenüberliegende Seite
+    // Aufhelllicht immer auf der sonnenabgewandten Seite
     this.rimLight.position.set(
       -this.celestialDir.x * 16,
       7.5,

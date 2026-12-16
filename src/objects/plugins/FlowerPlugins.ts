@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
+import { batchSwayingPlants, type SwayingPlant } from '../swayingPlants';
 import type {
   ObjectSceneContext,
   PlacedObjectInstance,
@@ -15,11 +16,13 @@ interface SerializedFlowerSpot {
 
 type FlowerKind = 'bluebell' | 'sunflower' | 'tulip' | 'daisy';
 
-interface SwayFlower {
-  pivot: THREE.Group;
-  phase: number;
-  flex: number;
-}
+/** Wie stark sich die Blume im Wind neigt */
+const FLOWER_FLEXIBILITY: Record<FlowerKind, number> = {
+  bluebell: 1.15,
+  sunflower: 0.85,
+  tulip: 1.0,
+  daisy: 1.25
+};
 
 function buildFlowerInstance(
   id: string,
@@ -50,7 +53,7 @@ function buildFlowerInstance(
   const leafGeom = trackG(new THREE.ConeGeometry(0.045, 0.24, 4));
   leafGeom.scale(1, 1, 0.3);
 
-  const swayFlowers: SwayFlower[] = [];
+  const plants: SwayingPlant[] = [];
   const anchorPos = new THREE.Vector3();
 
   // Gemeinsame Geometrien & Materialien je Blumensorte
@@ -117,8 +120,7 @@ function buildFlowerInstance(
           pivot.add(leaf);
         }
 
-        group.add(pivot);
-        swayFlowers.push({ pivot, phase: rng() * Math.PI * 2, flex: 1.15 });
+        plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
   } else if (kind === 'sunflower') {
@@ -180,8 +182,7 @@ function buildFlowerInstance(
           pivot.add(leaf);
         }
 
-        group.add(pivot);
-        swayFlowers.push({ pivot, phase: rng() * Math.PI * 2, flex: 0.85 });
+        plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
   } else if (kind === 'tulip') {
@@ -240,8 +241,7 @@ function buildFlowerInstance(
           pivot.add(leaf);
         }
 
-        group.add(pivot);
-        swayFlowers.push({ pivot, phase: rng() * Math.PI * 2, flex: 1.0 });
+        plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
   } else {
@@ -304,13 +304,14 @@ function buildFlowerInstance(
           bloom.add(petal);
         }
 
-        group.add(pivot);
-        swayFlowers.push({ pivot, phase: rng() * Math.PI * 2, flex: 1.25 });
+        plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
   }
 
   anchorPos.divideScalar(spots.length);
+  const batch = batchSwayingPlants(plants, FLOWER_FLEXIBILITY[kind]);
+  group.add(...batch.meshes);
 
   return {
     id,
@@ -320,18 +321,13 @@ function buildFlowerInstance(
     anchorPosition: anchorPos,
     data: { spots },
     update(_dt: number, elapsed: number, ctx: ObjectSceneContext) {
-      const w = ctx.wind;
-      const amp = (0.045 + w.currentGust * 0.11) * Math.max(0.2, w.strength);
-      for (const fl of swayFlowers) {
-        const wave = Math.sin(elapsed * 2.1 + fl.phase) * 0.7 + Math.sin(elapsed * 3.7 + fl.phase) * 0.3;
-        fl.pivot.rotation.z = -w.direction.x * wave * amp * fl.flex;
-        fl.pivot.rotation.x = w.direction.y * wave * amp * fl.flex;
-      }
+      batch.update(elapsed, ctx.wind);
       if (glowMat) {
         glowMat.emissiveIntensity = ctx.isNight() ? (kind === 'bluebell' ? 0.55 : 0.32) : 0.1;
       }
     },
     dispose() {
+      batch.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
     }

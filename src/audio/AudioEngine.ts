@@ -150,6 +150,7 @@ export class AudioEngine {
 
   private volume = 0.15;
   private unlocked = false;
+  private paused = false;
   private disposed = false;
   private baseUrl: string;
 
@@ -191,9 +192,7 @@ export class AudioEngine {
 
     if (clamped > 0.005) {
       this.ensureAudioContext();
-      if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => {});
-      }
+      this.resumeContext();
     }
 
     if (this.ctx && this.masterGain) {
@@ -202,6 +201,21 @@ export class AudioEngine {
       const shaped = clamped <= 0.005 ? 0 : Math.pow(clamped, 1.35) * 0.78;
       this.masterGain.gain.setTargetAtTime(shaped, now, 0.08);
     }
+  }
+
+  /** Hält alle Klänge an, z. B. solange der Tab im Hintergrund oder die App minimiert ist. */
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) {
+      this.resumeContext();
+    } else if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  private resumeContext(): void {
+    if (!this.ctx || this.paused || this.volume <= 0.005) return;
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
   }
 
   public syncSceneContext(next: AudioSceneContext): void {
@@ -324,9 +338,7 @@ export class AudioEngine {
       this.unlocked = true;
       if (this.volume > 0.005) {
         this.ensureAudioContext();
-        if (this.ctx && this.ctx.state === 'suspended') {
-          void this.ctx.resume().catch(() => {});
-        }
+        this.resumeContext();
       }
       window.removeEventListener('pointerdown', onFirstGesture);
       window.removeEventListener('keydown', onFirstGesture);

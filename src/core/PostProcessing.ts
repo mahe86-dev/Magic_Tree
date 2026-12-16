@@ -21,6 +21,11 @@ export class PostProcessing {
     height: number
   ) {
     this.composer = new EffectComposer(renderer);
+    // Das `antialias` des Renderers wirkt nur direkt auf dem Canvas, nicht in den Zwischenbildern der
+    // Effekte. Auf hochauflösenden Displays (Handy) genügt die halbe Stufe und spart Leistung.
+    const samples = renderer.getPixelRatio() >= 2 ? 2 : 4;
+    this.composer.renderTarget1.samples = samples;
+    this.composer.renderTarget2.samples = samples;
     const renderPass = new RenderPass(scene, camera);
     this.composer.addPass(renderPass);
 
