@@ -76,12 +76,6 @@ export class SceneObjectManager {
     return true;
   }
 
-  public removeLast(): boolean {
-    if (this.instances.length === 0) return false;
-    this.removeAt(this.instances.length - 1);
-    return true;
-  }
-
   private removeAt(index: number): void {
     const [removed] = this.instances.splice(index, 1);
     this.group.remove(removed.object3D);
@@ -98,33 +92,30 @@ export class SceneObjectManager {
   }
 
   /**
-   * Entfernt das nächstgelegene platzierte Objekt zum 2D-Radiergummi-Tipp/-Strich.
+   * Entfernt alle platzierten Objekte nahe am 2D-Radiergummi-Tipp/-Strich und liefert ihre Plugin-IDs.
    */
   public eraseNearScreenStroke(
     stroke: ScreenPoint[],
     camera: THREE.Camera,
     width: number,
     height: number
-  ): number {
-    if (stroke.length === 0 || this.instances.length === 0) return 0;
+  ): string[] {
+    if (stroke.length === 0) return [];
     const maxDist = Math.max(46, Math.min(width, height) * 0.08);
-    const toRemove = new Set<string>();
+    const toRemove: PlacedObjectInstance[] = [];
 
     for (const inst of this.instances) {
       const proj = projectWorldToScreen(inst.anchorPosition, camera, width, height);
       for (const sp of stroke) {
         if (Math.hypot(proj.x - sp.x, proj.y - sp.y) <= maxDist) {
-          toRemove.add(inst.id);
+          toRemove.push(inst);
           break;
         }
       }
     }
 
-    let count = 0;
-    for (const id of toRemove) {
-      if (this.removeById(id)) count++;
-    }
-    return count;
+    for (const inst of toRemove) this.removeById(inst.id);
+    return toRemove.map((inst) => inst.pluginId);
   }
 
   /**
@@ -209,8 +200,53 @@ export class SceneObjectManager {
       id: inst.id,
       pluginId: inst.pluginId,
       seed: inst.seed,
-      data: inst.data
+      // Kopie, weil z. B. die Eule ihre Position beim Umsetzen in denselben Daten fortschreibt
+      data: { ...inst.data }
     }));
+  }
+
+  /**
+   * Stellt einen früheren Stand her. Unveränderte Objekte bleiben stehen, damit bei „Rückgängig“
+   * nicht alle Tiere neu anfangen. `treeChanged`: der Baum wurde unmittelbar davor neu aufgebaut.
+   */
+  public restore(items: SerializedPlacedObject[], treeChanged = false): void {
+    const skeleton = this.ctx.getSkeleton();
+    const kept = new Map<string, PlacedObjectInstance>();
+    for (const item of items) {
+      const inst = this.instances.find((i) => i.id === item.id);
+      if (
+        inst &&
+        inst.pluginId === item.pluginId &&
+        inst.seed === item.seed &&
+        JSON.stringify(inst.data) === JSON.stringify(item.data)
+      ) {
+        kept.set(item.id, inst);
+      }
+    }
+
+    // Erst alles Alte entfernen: Es gibt dabei seine Sitzplätze für die zurückkehrenden Tiere frei
+    for (const inst of this.instances) {
+      if (kept.has(inst.id)) continue;
+      this.group.remove(inst.object3D);
+      inst.dispose();
+    }
+
+    this.instances = [];
+    for (const item of items) {
+      let inst = kept.get(item.id) ?? null;
+      if (inst) {
+        if (treeChanged && skeleton) inst.onTreeChanged?.(skeleton);
+      } else {
+        // Wieder eine Kopie: Der Schnappschuss muss für „Wiederholen“ unverändert bleiben
+        inst =
+          this.registry
+            .get(item.pluginId)
+            ?.createFromData(item.id, item.seed, { ...item.data }, this.ctx) ?? null;
+        if (!inst) continue;
+        this.group.add(inst.object3D);
+      }
+      this.instances.push(inst);
+    }
   }
 
   public loadSerialized(items: SerializedPlacedObject[]): void {

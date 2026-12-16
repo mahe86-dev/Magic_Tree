@@ -73,6 +73,11 @@ export class CloudSystem {
     }
   }
 
+  /** Aktuelle Verschiebung durch das sanfte Schweben (für den Radiergummi) */
+  public getDrift(id: string): THREE.Matrix4 | null {
+    return this.clusters.find((c) => c.id === id)?.pivot.matrixWorld ?? null;
+  }
+
   public clear(): void {
     for (const entry of this.clusters) {
       for (const mat of entry.materials) mat.dispose();

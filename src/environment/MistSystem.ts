@@ -15,6 +15,7 @@ interface MistWispEntry {
 }
 
 interface MistRibbonCluster {
+  id: string;
   pivot: THREE.Group;
   driftSpeed: number;
   swayPhase: number;
@@ -69,6 +70,11 @@ export class MistSystem {
         w.mat.opacity = w.baseOpacity * (0.82 + 0.18 * Math.sin(elapsed * 0.6 + w.bobPhase));
       }
     }
+  }
+
+  /** Aktuelle Verschiebung durch das sanfte Schweben (für den Radiergummi) */
+  public getDrift(id: string): THREE.Matrix4 | null {
+    return this.clusters.find((c) => c.id === id)?.pivot.matrixWorld ?? null;
   }
 
   public clear(): void {
@@ -135,6 +141,7 @@ export class MistSystem {
 
     this.group.add(pivot);
     this.clusters.push({
+      id: stroke.id,
       pivot,
       driftSpeed: randRange(rng, 0.75, 1.3),
       swayPhase: rng() * Math.PI * 2,

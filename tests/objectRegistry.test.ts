@@ -247,7 +247,7 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     manager.clear();
   });
 
-  it('macht nach dem Neuladen wirklich das zuletzt gesetzte Objekt rückgängig', () => {
+  it('vergibt nach dem Neuladen eindeutige IDs, sodass Entfernen das richtige Objekt trifft', () => {
     const create = () =>
       new SceneObjectManager(new THREE.Scene(), createDefaultObjectRegistry(), {
         getSkeleton: () => null,
@@ -258,6 +258,7 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
       m.spawnFromPlacement('mushroom', {
         surfaceHits: [{ position: new THREE.Vector3(x, 0, 1), normal: new THREE.Vector3(0, 1, 0) }]
       });
+    const removeNewest = (m: SceneObjectManager) => m.removeById(m.serialize().at(-1)!.id);
     const positions = (m: SceneObjectManager) =>
       m.serialize().map((o) => (o.data.spots as Array<{ x: number }>)[0].x);
 
@@ -269,7 +270,7 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     reloaded.loadSerialized(JSON.parse(JSON.stringify(first.serialize())));
     spawnAt(reloaded, 9);
     expect(new Set(reloaded.serialize().map((o) => o.id)).size).toBe(3);
-    expect(reloaded.removeLast()).toBe(true);
+    expect(removeNewest(reloaded)).toBe(true);
     expect(positions(reloaded)).toEqual([1, 2]);
 
     // Alte Speicherstände mit doppelten IDs werden beim Laden repariert
@@ -277,7 +278,7 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     const repaired = create();
     repaired.loadSerialized([a, { ...b, id: a.id }]);
     expect(new Set(repaired.serialize().map((o) => o.id)).size).toBe(2);
-    expect(repaired.removeLast()).toBe(true);
+    expect(removeNewest(repaired)).toBe(true);
     expect(positions(repaired)).toEqual([1]);
   });
 

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { RainbowData } from '../core/AppState';
 
 export const RAINBOW_SPHERE_RADIUS = 80;
+/** Breite des Spektralbands im 3D-Raum */
+export const RAINBOW_BAND_WIDTH = 7.4;
 
 interface RainbowEntry {
   mesh: THREE.Mesh;
@@ -54,45 +56,11 @@ export class RainbowSystem {
   }
 
   private addRainbowMesh(rb: RainbowData): void {
-    // Kürzeste Winkeldifferenz zwischen Start- und End-Azimuth berechnen
-    let deltaAz = rb.endAzimuth - rb.startAzimuth;
-    while (deltaAz > Math.PI) deltaAz -= Math.PI * 2;
-    while (deltaAz < -Math.PI) deltaAz += Math.PI * 2;
-    if (Math.abs(deltaAz) < 0.25) {
-      deltaAz = deltaAz >= 0 ? 0.9 : -0.9;
-    }
-
-    const centerAz = rb.startAzimuth + deltaAz * 0.5;
-    const halfSpanAz = Math.abs(deltaAz) * 0.5;
-    // Bis deutlich unter den Horizont (-0.14 rad) zulassen; nahe am Horizont sauber bis hinter den Horizont ziehen
-    let baseEl = THREE.MathUtils.clamp(rb.baseElevation, -0.14, 0.65);
-    if (baseEl < 0.08) {
-      baseEl = Math.min(baseEl, -0.09);
-    }
-
-    // Harmonischer, breiter Rundbogen (echte Halbkreis-Parametrisierung statt spitzer Sinus-Kuppe)
-    const desiredHeight = Math.max(0.28, rb.peakElevation - baseEl);
-    const maxRoundHeight = Math.max(0.36, halfSpanAz * 0.8);
-    const archHeight = Math.min(desiredHeight, maxRoundHeight, 1.35 - baseEl);
-
     const segments = 72;
-    const bandWidth = 7.4; // Breite des Spektralbands im 3D-Raum
     const positions: number[] = [];
     const uvs: number[] = [];
     const indices: number[] = [];
-
-    const centerPts: THREE.Vector3[] = [];
-    const dirSign = deltaAz >= 0 ? 1 : -1;
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments;
-      const theta = t * Math.PI;
-      // Echter Kreisbogen: horizontal per -cos(theta), vertikal per sin(theta) -> oben angenehm breit & rund!
-      const el = baseEl + Math.sin(theta) * archHeight;
-      // Leichter Ausgleich der Kugel-Verkürzung bei größerer Höhe, damit der Scheitel nicht spitz wirkt
-      const sphereComp = 1 / Math.max(0.65, Math.cos(el * 0.75));
-      const az = centerAz - Math.cos(theta) * halfSpanAz * dirSign * Math.min(1.22, sphereComp);
-      centerPts.push(this.sphericalToVec(az, el, RAINBOW_SPHERE_RADIUS));
-    }
+    const centerPts = computeRainbowArc(rb, segments);
 
     const tangent = new THREE.Vector3();
     const radialOut = new THREE.Vector3();
@@ -113,8 +81,8 @@ export class RainbowSystem {
       // Sicherstellen, dass Außenkante (v=1) immer nach oben/außen zeigt
       if (bandDir.y < 0) bandDir.negate();
 
-      pInner.copy(curr).addScaledVector(bandDir, -bandWidth * 0.5);
-      pOuter.copy(curr).addScaledVector(bandDir, bandWidth * 0.5);
+      pInner.copy(curr).addScaledVector(bandDir, -RAINBOW_BAND_WIDTH * 0.5);
+      pOuter.copy(curr).addScaledVector(bandDir, RAINBOW_BAND_WIDTH * 0.5);
 
       positions.push(pInner.x, pInner.y, pInner.z);
       uvs.push(t, 0);
@@ -199,13 +167,51 @@ export class RainbowSystem {
     this.group.add(mesh);
     this.entries.push({ mesh, mat, geom });
   }
+}
 
-  private sphericalToVec(azimuth: number, elevation: number, radius: number): THREE.Vector3 {
-    const cosEl = Math.cos(elevation);
-    return new THREE.Vector3(
-      Math.sin(azimuth) * cosEl * radius,
-      Math.sin(elevation) * radius,
-      -Math.cos(azimuth) * cosEl * radius
-    );
+/** Mittellinie des Bogens auf der Himmelskugel (auch für den Radiergummi) */
+export function computeRainbowArc(rb: RainbowData, segments: number): THREE.Vector3[] {
+  // Kürzeste Winkeldifferenz zwischen Start- und End-Azimuth berechnen
+  let deltaAz = rb.endAzimuth - rb.startAzimuth;
+  while (deltaAz > Math.PI) deltaAz -= Math.PI * 2;
+  while (deltaAz < -Math.PI) deltaAz += Math.PI * 2;
+  if (Math.abs(deltaAz) < 0.25) {
+    deltaAz = deltaAz >= 0 ? 0.9 : -0.9;
   }
+
+  const centerAz = rb.startAzimuth + deltaAz * 0.5;
+  const halfSpanAz = Math.abs(deltaAz) * 0.5;
+  // Bis deutlich unter den Horizont (-0.14 rad) zulassen; nahe am Horizont sauber bis hinter den Horizont ziehen
+  let baseEl = THREE.MathUtils.clamp(rb.baseElevation, -0.14, 0.65);
+  if (baseEl < 0.08) {
+    baseEl = Math.min(baseEl, -0.09);
+  }
+
+  // Harmonischer, breiter Rundbogen (echte Halbkreis-Parametrisierung statt spitzer Sinus-Kuppe)
+  const desiredHeight = Math.max(0.28, rb.peakElevation - baseEl);
+  const maxRoundHeight = Math.max(0.36, halfSpanAz * 0.8);
+  const archHeight = Math.min(desiredHeight, maxRoundHeight, 1.35 - baseEl);
+
+  const centerPts: THREE.Vector3[] = [];
+  const dirSign = deltaAz >= 0 ? 1 : -1;
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const theta = t * Math.PI;
+    // Echter Kreisbogen: horizontal per -cos(theta), vertikal per sin(theta) -> oben angenehm breit & rund!
+    const el = baseEl + Math.sin(theta) * archHeight;
+    // Leichter Ausgleich der Kugel-Verkürzung bei größerer Höhe, damit der Scheitel nicht spitz wirkt
+    const sphereComp = 1 / Math.max(0.65, Math.cos(el * 0.75));
+    const az = centerAz - Math.cos(theta) * halfSpanAz * dirSign * Math.min(1.22, sphereComp);
+    centerPts.push(sphericalToVec(az, el, RAINBOW_SPHERE_RADIUS));
+  }
+  return centerPts;
+}
+
+export function sphericalToVec(azimuth: number, elevation: number, radius: number): THREE.Vector3 {
+  const cosEl = Math.cos(elevation);
+  return new THREE.Vector3(
+    Math.sin(azimuth) * cosEl * radius,
+    Math.sin(elevation) * radius,
+    -Math.cos(azimuth) * cosEl * radius
+  );
 }

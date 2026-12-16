@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { AuroraPaletteId, AuroraStrokeData } from '../core/AppState';
 
 export const AURORA_SPHERE_RADIUS = 88;
+/** So hoch hängt der Lichtvorhang über dem gemalten Strich */
+export const AURORA_CURTAIN_HEIGHT = 25;
 
 export interface AuroraPaletteDef {
   id: AuroraPaletteId;
@@ -121,7 +123,6 @@ export class AuroraSystem {
 
     const curve = new THREE.CatmullRomCurve3(rawPts);
     const segments = 64;
-    const curtainHeight = 25;
 
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -149,7 +150,7 @@ export class AuroraSystem {
       // Sanfte Vorhang-Welle für räumliche Tiefe
       const waveOffset = Math.sin(t * Math.PI * 3.5 + stroke.seed * 0.01) * 3.2;
       pBottom.copy(basePt).addScaledVector(radial, waveOffset);
-      pTop.copy(pBottom).addScaledVector(skyUp, curtainHeight);
+      pTop.copy(pBottom).addScaledVector(skyUp, AURORA_CURTAIN_HEIGHT);
 
       positions.push(pBottom.x, pBottom.y, pBottom.z);
       uvs.push(t, 0);

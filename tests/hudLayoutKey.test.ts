@@ -32,6 +32,7 @@ describe('HUD-Neuaufbau', () => {
       (s) => (s.sky.body = 'moon'),
       (s) => (s.sky.weather = 'rain'),
       (s) => (s.canUndo = true),
+      (s) => (s.canRedo = true),
       (s) => (s.objectCount = 1),
       (s) => (s.activeCategoryCount = 1)
     ];

@@ -6,7 +6,7 @@ export type EditTab = 'tree' | 'objects' | 'sky';
 export type TreeBrushMode = 'canopy' | 'trunk';
 export type SkyBodyType = 'moon' | 'sun';
 export type SkyMood = 'moonlit' | 'twilight' | 'dawn' | 'day';
-export type SkyTool = 'celestial' | 'clouds' | 'storm' | 'mist' | 'rainbow' | 'aurora';
+export type SkyTool = 'celestial' | 'clouds' | 'storm' | 'mist' | 'rainbow' | 'aurora' | 'erase';
 export type SkyCategory = 'celestial' | 'mood' | 'weather' | 'clouds' | 'effects';
 export type AuroraPaletteId = 'emerald' | 'violet' | 'ice' | 'rose';
 export type WeatherType = 'none' | 'rain' | 'snow';
@@ -95,6 +95,7 @@ export interface AppStateSnapshot {
   objectCount: number;
   activeCategoryCount: number;
   canUndo: boolean;
+  canRedo: boolean;
 }
 
 type StateListener = (state: AppStateSnapshot) => void;
@@ -122,6 +123,7 @@ export class AppState {
   public objectCount = 0;
   public activeCategoryCount = 0;
   public canUndo = false;
+  public canRedo = false;
 
   public sky: SkyStateData = {
     body: 'sun',
@@ -162,7 +164,8 @@ export class AppState {
       soundVolume: this.soundVolume,
       objectCount: this.objectCount,
       activeCategoryCount: this.activeCategoryCount,
-      canUndo: this.canUndo
+      canUndo: this.canUndo,
+      canRedo: this.canRedo
     };
   }
 

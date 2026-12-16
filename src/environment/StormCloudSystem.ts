@@ -433,6 +433,11 @@ export class StormCloudSystem {
     return this.activeBolts.length;
   }
 
+  /** Aktuelle Verschiebung durch das sanfte Schweben (für den Radiergummi) */
+  public getDrift(id: string): THREE.Matrix4 | null {
+    return this.clouds.find((c) => c.id === id)?.pivot.matrixWorld ?? null;
+  }
+
   public clear(): void {
     for (const bolt of this.activeBolts) {
       this.disposeBolt(bolt);

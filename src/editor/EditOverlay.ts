@@ -7,6 +7,7 @@ import {
   screenToTree2D,
   type ScreenPoint
 } from './ProjectionMapper';
+import { pickSkyElements, projectSkyPath, type SkyElementPath } from './skyEraser';
 
 export interface EditOverlayCallbacks {
   onTreeStrokeComplete: (brush: 'canopy' | 'trunk', stroke: Point2D[]) => void;
@@ -17,6 +18,9 @@ export interface EditOverlayCallbacks {
   onSkyMistStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyRainbowStrokeComplete: (stroke: ScreenPoint[]) => void;
   onSkyAuroraStrokeComplete: (stroke: ScreenPoint[]) => void;
+  onSkyEraseStrokeComplete: (stroke: ScreenPoint[]) => void;
+  /** Himmels-Elemente, die der Radiergummi gerade treffen kann */
+  getSkyElementPaths: () => SkyElementPath[];
 }
 
 /**
@@ -80,6 +84,11 @@ export class EditOverlay {
     this.canvas.height = Math.max(1, Math.floor(this.height * this.dpr));
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
+  }
+
+  /** Wird gerade ein Strich gezeichnet? */
+  public isDrawing(): boolean {
+    return this.activePointerId !== null;
   }
 
   public getSize(): { width: number; height: number } {
@@ -266,6 +275,13 @@ export class EditOverlay {
 
   private renderSkyEditMode(ctx: CanvasRenderingContext2D, state: AppStateSnapshot): void {
     ctx.save();
+    if (state.skyTool === 'erase') {
+      if (state.skyCategory === 'clouds' || state.skyCategory === 'effects') {
+        this.renderSkyEraser(ctx);
+      }
+      ctx.restore();
+      return;
+    }
     // Sanfter Hinweis-Rahmen im Himmelsbereich
     if (
       (state.skyTool === 'clouds' || state.skyTool === 'storm' || state.skyTool === 'mist') &&
@@ -341,6 +357,44 @@ export class EditOverlay {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  /**
+   * Zeigt beim Radieren, was sich am Himmel entfernen lässt: Nebel und Nordlichter sind tagsüber
+   * kaum zu erkennen. Was der aktuelle Strich trifft, leuchtet kräftig rot.
+   */
+  private renderSkyEraser(ctx: CanvasRenderingContext2D): void {
+    const camera = this.getCamera();
+    const paths = this.callbacks.getSkyElementPaths();
+    const hits = pickSkyElements(this.liveScreenStroke, paths, camera, this.width, this.height);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    for (const path of paths) {
+      const isHit = hits.has(path);
+      ctx.strokeStyle = isHit ? 'rgba(255, 84, 84, 0.95)' : 'rgba(255, 138, 128, 0.8)';
+      ctx.lineWidth = isHit ? 7 : 3;
+      ctx.setLineDash(isHit ? [] : [2, 9]);
+      for (const run of projectSkyPath(path, camera, this.width, this.height)) {
+        this.traceLine(ctx, run);
+        ctx.stroke();
+      }
+    }
+
+    ctx.setLineDash([]);
+    ctx.strokeStyle = this.getToolStrokeColor('erase');
+    ctx.lineWidth = 12;
+    if (this.liveScreenStroke.length > 0) {
+      this.traceLine(ctx, this.liveScreenStroke);
+      ctx.stroke();
+    }
+  }
+
+  private traceLine(ctx: CanvasRenderingContext2D, pts: ScreenPoint[]): void {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    // Ein einzelner Punkt bekommt eine Linie der Länge null und wird dadurch als runder Tupfer sichtbar
+    for (const p of pts.length > 1 ? pts.slice(1) : pts) ctx.lineTo(p.x, p.y);
   }
 
   private drawTreePolyline(
@@ -530,6 +584,8 @@ export class EditOverlay {
           this.callbacks.onSkyRainbowStrokeComplete(screenStroke);
         } else if (state.skyTool === 'aurora') {
           this.callbacks.onSkyAuroraStrokeComplete(screenStroke);
+        } else if (state.skyTool === 'erase') {
+          this.callbacks.onSkyEraseStrokeComplete(screenStroke);
         }
       }
     };

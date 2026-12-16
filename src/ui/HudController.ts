@@ -18,17 +18,17 @@ import type { FoliageStyle, TreeSpeciesId } from '../tree/types';
 export interface HudActions {
   onToggleMode: (mode: 'view' | 'edit') => void;
   onSelectEditTab: (tab: EditTab) => void;
+  onUndo: () => void;
+  onRedo: () => void;
   onSelectSpecies: (species: TreeSpeciesId) => void;
   onSelectFoliageStyle: (style: FoliageStyle) => void;
   onSelectTreeBrush: (brush: TreeBrushMode) => void;
-  onUndoSketchStroke: () => void;
   onClearSketch: () => void;
   onLoadPresetSketch: () => void;
   onGenerateTree: (newSeed: boolean) => void;
   onSelectObjectCategory: (category: BaukastenFilterCategory) => void;
   onSelectObjectTool: (toolId: string) => void;
   onSetEditAngle: (angleDeg: number) => void;
-  onUndoObject: () => void;
   onClearObjectsInActiveCategory: () => void;
   onSelectSkyCategory: (category: SkyCategory) => void;
   onSelectSkyTool: (tool: SkyTool) => void;
@@ -113,6 +113,7 @@ export class HudController {
   private readonly toastEl: HTMLDivElement;
   private readonly fileInput: HTMLInputElement;
   private toastTimer: number | null = null;
+  private dialogOpen = false;
 
   // Persistente Dock-Position & Einklapp-Zustände über Re-Renders hinweg
   private dockOffsetX = 0;
@@ -135,6 +136,7 @@ export class HudController {
   ) {
     this.toastEl = document.createElement('div');
     this.toastEl.className = 'toast';
+    this.toastEl.setAttribute('role', 'status');
     document.body.appendChild(this.toastEl);
 
     this.fileInput = document.createElement('input');
@@ -151,17 +153,36 @@ export class HudController {
     document.body.appendChild(this.fileInput);
   }
 
-  public showToast(message: string): void {
-    this.toastEl.textContent = message;
+  /** Zeigt eine kurze Meldung, auf Wunsch mit einem Knopf; dann bleibt sie länger stehen. */
+  public showToast(message: string, action?: { label: string; onClick: () => void }): void {
+    const text = document.createElement('span');
+    text.textContent = message;
+    this.toastEl.replaceChildren(text);
+    if (action) {
+      this.toastEl.appendChild(
+        this.createBtn(action.label, 'toast-action', () => {
+          this.dismissToast();
+          action.onClick();
+        })
+      );
+    }
+    this.toastEl.classList.toggle('has-action', action !== undefined);
     this.toastEl.classList.add('visible');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => {
-      this.toastEl.classList.remove('visible');
-    }, 2400);
+    this.toastTimer = window.setTimeout(() => this.dismissToast(), action ? 6000 : 2400);
+  }
+
+  public dismissToast(): void {
+    this.toastEl.classList.remove('visible');
+  }
+
+  public isDialogOpen(): boolean {
+    return this.dialogOpen;
   }
 
   public showConfirmDialog(message: string): Promise<boolean> {
     return new Promise((resolve) => {
+      this.dialogOpen = true;
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
 
@@ -181,6 +202,7 @@ export class HudController {
       const cleanup = (result: boolean) => {
         window.removeEventListener('keydown', onKeyDown);
         backdrop.remove();
+        this.dialogOpen = false;
         resolve(result);
       };
 
@@ -536,25 +558,31 @@ export class HudController {
     const header = document.createElement('div');
     header.className = 'dock-drag-header';
 
-    const titleMap: Record<EditTab, string> = {
-      tree: '⋮⋮ Baum-Werkzeuge (verschieben)',
-      objects: '⋮⋮ Baukasten (verschieben)',
-      sky: '⋮⋮ Himmel-Werkzeuge (verschieben)'
-    };
+    const titleMap: Record<EditTab, string> = { tree: 'Baum', objects: 'Baukasten', sky: 'Himmel' };
 
     const grip = document.createElement('span');
     grip.className = 'dock-drag-grip';
-    grip.textContent = titleMap[state.editTab];
+    grip.innerHTML = `⋮⋮ ${titleMap[state.editTab]}<span class="desktop-only-label"> (verschieben)</span>`;
     header.appendChild(grip);
 
     const btns = document.createElement('div');
     btns.className = 'dock-header-btns';
 
+    // In der Kopfzeile, damit sie in allen drei Bereichen und bei eingeklapptem Dock erreichbar sind
+    const undoBtn = this.createBtn('↩', 'history-btn', () => this.actions.onUndo(), 'Rückgängig (Strg+Z)');
+    undoBtn.setAttribute('aria-label', 'Rückgängig');
+    undoBtn.disabled = !state.canUndo;
+    btns.appendChild(undoBtn);
+    const redoBtn = this.createBtn('↪', 'history-btn', () => this.actions.onRedo(), 'Wiederholen (Strg+Y)');
+    redoBtn.setAttribute('aria-label', 'Wiederholen');
+    redoBtn.disabled = !state.canRedo;
+    btns.appendChild(redoBtn);
+
     if (this.isDockMoved()) {
       const resetPosBtn = document.createElement('button');
       resetPosBtn.type = 'button';
       resetPosBtn.className = 'dock-mini-btn';
-      resetPosBtn.textContent = '↺ Mitte';
+      resetPosBtn.innerHTML = '↺<span class="desktop-only-label"> Mitte</span>';
       resetPosBtn.title = 'Panel zurück in die Mitte setzen';
       resetPosBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
       resetPosBtn.addEventListener('click', () => {
@@ -690,14 +718,6 @@ export class HudController {
 
     const actions = document.createElement('div');
     actions.className = 'dock-group';
-    actions.appendChild(
-      this.createBtn(
-        '↩ Strich',
-        '',
-        () => this.actions.onUndoSketchStroke(),
-        'Letzten Zeichenstrich rückgängig machen'
-      )
-    );
     actions.appendChild(this.createBtn('🧹 Leeren', '', () => this.actions.onClearSketch()));
     actions.appendChild(this.createBtn('💡 Beispiel', '', () => this.actions.onLoadPresetSketch()));
     actions.appendChild(
@@ -751,7 +771,7 @@ export class HudController {
     );
     dock.appendChild(toolsRow);
 
-    // Zeile 3: Baum-Drehung, Tiefen-Option, Undo & kategoriebezogenes Leeren
+    // Zeile 3: Baum-Drehung & kategoriebezogenes Leeren
     const controlsRow = document.createElement('div');
     controlsRow.className = 'dock-controls-row';
 
@@ -779,10 +799,6 @@ export class HudController {
 
     const utilGroup = document.createElement('div');
     utilGroup.className = 'dock-group';
-
-    const undoBtn = this.createBtn('↩ Undo', '', () => this.actions.onUndoObject());
-    undoBtn.disabled = !state.canUndo;
-    utilGroup.appendChild(undoBtn);
 
     const activeCatMeta =
       CATEGORY_OPTIONS.find((c) => c.id === state.objectCategory) ?? CATEGORY_OPTIONS[0];
@@ -880,6 +896,7 @@ export class HudController {
           'Transparente, sanft schwebende Nebelschwaden malen'
         )
       );
+      mainGroup.appendChild(this.createSkyEraserBtn(state));
       mainGroup.appendChild(
         this.createBtn('🧹 Wolken', 'danger', () => this.actions.onClearClouds(), 'Alle Wolken löschen')
       );
@@ -912,6 +929,7 @@ export class HudController {
           'Geschwungene Lichtvorhänge über den Himmel malen'
         )
       );
+      mainGroup.appendChild(this.createSkyEraserBtn(state));
       mainGroup.appendChild(
         this.createBtn(
           '🧹 Regenbogen',
@@ -956,6 +974,15 @@ export class HudController {
     }
   }
 
+  private createSkyEraserBtn(state: AppStateSnapshot): HTMLButtonElement {
+    return this.createBtn(
+      '🧽 Entfernen',
+      state.skyTool === 'erase' ? 'danger active' : 'danger',
+      () => this.actions.onSelectSkyTool('erase'),
+      'Wolken, Nebel, Regenbögen und Nordlichter einzeln entfernen'
+    );
+  }
+
   private getActiveHint(state: AppStateSnapshot): string {
     if (state.editTab === 'tree') {
       return state.treeBrush === 'canopy'
@@ -974,6 +1001,9 @@ export class HudController {
     }
     if (state.skyCategory === 'weather') {
       return 'Aktiviere Regen oder Schnee (bei Schnee überzieht sich die Landschaft sanft mit Weiß).';
+    }
+    if (state.skyTool === 'erase') {
+      return 'Tippe am Himmel auf eine der markierten Linien, um Wolke, Nebel, Regenbogen oder Nordlicht zu entfernen.';
     }
     if (state.skyTool === 'storm') {
       return 'Male dunkle Gewitterwolken in den Himmel — alle 10–20 Sekunden zuckt ein gegabelter Blitz im Hintergrund.';

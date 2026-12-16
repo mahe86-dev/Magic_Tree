@@ -5,11 +5,21 @@ import {
   AppState,
   type AuroraPaletteId,
   type BaukastenFilterCategory,
+  type EditTab,
   type SerializedScene,
+  type SkyBodyType,
   type SkyCategory,
   type SkyMood,
   type WeatherType
 } from './core/AppState';
+import {
+  copySky,
+  describeRemoved,
+  diffScenes,
+  getHistoryShortcut,
+  SceneHistory,
+  type SceneSnapshot
+} from './core/History';
 import { SceneManager } from './core/SceneManager';
 import { parseSerializedScene } from './core/sceneValidation';
 import { WindSystem } from './core/WindSystem';
@@ -23,6 +33,12 @@ import {
   mapTapToPerchPoint,
   type ScreenPoint
 } from './editor/ProjectionMapper';
+import {
+  getSkyElementPaths,
+  pickSkyElements,
+  SKY_ELEMENT_LABELS,
+  type SkyElementKind
+} from './editor/skyEraser';
 import { AURORA_SPHERE_RADIUS, AuroraSystem } from './environment/AuroraSystem';
 import {
   CELESTIAL_SPHERE_RADIUS,
@@ -41,9 +57,9 @@ import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
 import { createDefaultClearingStonePayloads } from './objects/plugins/StonePlugins';
 import type { PlacementPayload } from './objects/types';
-import { createPresetSketch } from './tree/species';
+import { createPresetSketch, SPECIES_CONFIGS } from './tree/species';
 import { generateTreeFromSketch } from './tree/TreeGenerator';
-import type { GeneratedTree, TreeSketchData, TreeSpeciesId } from './tree/types';
+import type { FoliageStyle, GeneratedTree, TreeSketchData, TreeSpeciesId } from './tree/types';
 import { HudController } from './ui/HudController';
 
 const GROUND_ONLY_PLUGIN_IDS = new Set([
@@ -66,6 +82,19 @@ const CATEGORY_TOAST_LABELS: Record<BaukastenFilterCategory, string> = {
   stones: 'Alle Steine',
   magic: 'Alle Magie-Effekte'
 };
+const AREA_LABELS: Record<EditTab, string> = { tree: 'Baum', objects: 'Baukasten', sky: 'Himmel' };
+const MOOD_LABELS: Record<SkyMood, string> = {
+  moonlit: '🌙 Mondnacht',
+  dawn: '🌤️ Morgenlicht',
+  day: '☀️ Märchen-Tag',
+  twilight: '🌅 Dämmerung'
+};
+const WEATHER_LABELS: Record<WeatherType, string> = {
+  none: '✨ Klares Wetter',
+  rain: '🌧️ Regen',
+  snow: '❄️ Schneefall'
+};
+const BODY_LABELS: Record<SkyBodyType, string> = { sun: 'Sonne', moon: 'Mond' };
 
 function bootstrap(): void {
   const webglCanvas = document.getElementById('webgl-canvas') as HTMLCanvasElement | null;
@@ -101,7 +130,6 @@ function bootstrap(): void {
   let currentSketch: TreeSketchData = createPresetSketch(state.species);
   // Skizze, aus der der aktuell sichtbare Baum gewachsen ist
   let treeSketch: TreeSketchData = currentSketch;
-  const sketchHistory: Array<'canopy' | 'trunk'> = [];
 
   const registry = createDefaultObjectRegistry();
   const objectManager = new SceneObjectManager(sceneManager.scene, registry, {
@@ -177,15 +205,94 @@ function bootstrap(): void {
     });
   };
 
-  const syncObjectMeta = (): void => {
+  /** Nach jeder Änderung an den Objekten: Gras, Geräusche und Zähler nachziehen */
+  const updateObjectMeta = (): void => {
     syncGrassWithStones();
     syncAudioContext();
     state.objectCount = objectManager.getCount();
     state.activeCategoryCount = computeCategoryCount();
-    state.canUndo = state.objectCount > 0;
+  };
+
+  const captureScene = (): SceneSnapshot => ({
+    species: state.species,
+    foliageStyle: state.foliageStyle,
+    treeSeed: state.treeSeed,
+    treeSketch,
+    draftSketch: currentSketch,
+    sky: copySky(state.sky),
+    objects: objectManager.serialize()
+  });
+
+  const publishScene = (): void => {
+    state.canUndo = history.canUndo;
+    state.canRedo = history.canRedo;
     state.emit();
     persistScene();
   };
+
+  /**
+   * Schließt jede Änderung an der Szene ab: Schritt merken, Oberfläche aktualisieren, speichern.
+   * Liefert false, wenn sich nichts geändert hat und es folglich nichts rückgängig zu machen gibt.
+   */
+  const commitStep = (area: EditTab | null, done: string, undone: string): boolean => {
+    const recorded = history.record({ area, done, undone }, captureScene());
+    // Ein „Rückgängig“ in einer älteren Meldung würde jetzt den falschen Schritt treffen
+    hud.dismissToast();
+    publishScene();
+    return recorded;
+  };
+
+  const restoreScene = (target: SceneSnapshot): void => {
+    const changed = diffScenes(captureScene(), target);
+    if (changed.sky) {
+      state.sky = copySky(target.sky);
+      applySkyAndClouds(
+        changed.clouds,
+        changed.mist,
+        changed.rainbows,
+        changed.auroras,
+        changed.stormClouds
+      );
+    }
+    if (changed.tree) {
+      state.species = target.species;
+      state.foliageStyle = target.foliageStyle;
+      state.treeSeed = target.treeSeed;
+      rebuildTree(target.species, target.treeSketch, target.treeSeed, false);
+    }
+    treeSketch = target.treeSketch;
+    currentSketch = target.draftSketch;
+    editOverlay.setSketch(currentSketch);
+    if (changed.tree || changed.objects) {
+      objectManager.restore(target.objects, changed.tree);
+      updateObjectMeta();
+    }
+  };
+
+  const travelHistory = (direction: 'undo' | 'redo'): void => {
+    // Nicht mitten im Strich: Er würde sonst auf einer anderen Szene enden, als er begonnen hat
+    if (editOverlay.isDrawing()) return;
+    const isUndo = direction === 'undo';
+    const result = isUndo ? history.undo() : history.redo();
+    if (!result) {
+      hud.showToast(isUndo ? 'Es gibt nichts zum Rückgängigmachen' : 'Es gibt nichts zum Wiederholen');
+      return;
+    }
+    restoreScene(result.target);
+    publishScene();
+
+    const { area, done, undone } = result.step;
+    const isVisible = area === null || (state.mode === 'edit' && state.editTab === area);
+    const where = isVisible ? '' : `${AREA_LABELS[area]}: `;
+    hud.showToast(isUndo ? `↩ ${where}${undone}` : `↪ ${where}${done}`);
+  };
+
+  /** Meldung nach dem Entfernen; der Knopf darin holt das Entfernte sofort zurück */
+  const showRemovedToast = (message: string, canUndo: boolean): void =>
+    hud.showToast(
+      message,
+      canUndo ? { label: '↩ Rückgängig', onClick: () => travelHistory('undo') } : undefined
+    );
 
   const applySkyAndClouds = (
     rebuildClouds = false,
@@ -227,7 +334,12 @@ function bootstrap(): void {
     syncAudioContext();
   };
 
-  const rebuildTree = (species: TreeSpeciesId, sketch: TreeSketchData, seed: number): void => {
+  const rebuildTree = (
+    species: TreeSpeciesId,
+    sketch: TreeSketchData,
+    seed: number,
+    adaptObjects = true
+  ): void => {
     const previousTree = currentTree;
     currentTree = generateTreeFromSketch(
       species,
@@ -246,7 +358,32 @@ function bootstrap(): void {
 
     currentTree.setFoliageXRay(state.mode === 'edit' && state.editTab === 'objects');
     editOverlay.setSkeleton(currentTree.skeleton);
-    objectManager.notifyTreeChanged(currentTree.skeleton, previousTree?.skeleton ?? null);
+    if (adaptObjects) {
+      objectManager.notifyTreeChanged(currentTree.skeleton, previousTree?.skeleton ?? null);
+    }
+  };
+
+  const skyElementPaths = () =>
+    getSkyElementPaths(state.sky, (kind, id) => {
+      if (kind === 'clouds') return cloudSystem.getDrift(id);
+      if (kind === 'stormClouds') return stormCloudSystem.getDrift(id);
+      return kind === 'mist' ? mistSystem.getDrift(id) : null;
+    });
+
+  const rebuildSkyElements = (kinds: SkyElementKind[]): void =>
+    applySkyAndClouds(
+      kinds.includes('clouds'),
+      kinds.includes('mist'),
+      kinds.includes('rainbows'),
+      kinds.includes('auroras'),
+      kinds.includes('stormClouds')
+    );
+
+  const clearSkyElements = (kind: SkyElementKind, label: string): void => {
+    state.sky[kind] = [];
+    rebuildSkyElements([kind]);
+    const recorded = commitStep('sky', `${label} gelöscht`, `${label} wieder da`);
+    showRemovedToast(`${label} gelöscht`, recorded);
   };
 
   const syncEditCameraAndVisuals = (): void => {
@@ -274,8 +411,9 @@ function bootstrap(): void {
           trunkStrokes: [...currentSketch.trunkStrokes, stroke]
         };
       }
-      sketchHistory.push(brush);
       editOverlay.setSketch(currentSketch);
+      const name = brush === 'canopy' ? 'Kronen-Strich' : 'Stamm-Strich';
+      commitStep('tree', `${name} gezeichnet`, `${name} entfernt`);
     },
 
     onObjectStrokeComplete(toolId, stroke: ScreenPoint[]) {
@@ -285,9 +423,11 @@ function bootstrap(): void {
 
       if (toolId === 'erase') {
         const removed = objectManager.eraseNearScreenStroke(stroke, camera, width, height);
-        if (removed > 0) {
-          hud.showToast(`${removed} Element${removed > 1 ? 'e' : ''} entfernt`);
-          syncObjectMeta();
+        if (removed.length > 0) {
+          const name = describeRemoved(removed.map((id) => registry.get(id)?.label ?? 'Element'));
+          updateObjectMeta();
+          const recorded = commitStep('objects', `${name} entfernt`, `${name} wieder da`);
+          showRemovedToast(`${name} entfernt`, recorded);
         }
         return;
       }
@@ -360,8 +500,9 @@ function bootstrap(): void {
 
       const created = objectManager.spawnFromPlacement(plugin.id, payload);
       if (created) {
+        updateObjectMeta();
+        commitStep('objects', `${plugin.label} hinzugefügt`, `${plugin.label} entfernt`);
         hud.showToast(`${plugin.icon} ${plugin.label} hinzugefügt`);
-        syncObjectMeta();
       } else {
         hud.showToast('Bitte direkt auf den passenden Bereich am Baum oder Boden malen');
       }
@@ -381,7 +522,8 @@ function bootstrap(): void {
       state.sky.elevation = coord.elevation;
       applySkyAndClouds(false, false);
       if (isFinal) {
-        persistScene();
+        const name = BODY_LABELS[state.sky.body];
+        commitStep('sky', `${name} verschoben`, `${name} wieder am alten Platz`);
       }
     },
 
@@ -397,7 +539,7 @@ function bootstrap(): void {
         seed: Math.floor(Math.random() * 999999)
       });
       applySkyAndClouds(true, false);
-      persistScene();
+      commitStep('sky', 'Wolkenfeld hinzugefügt', 'Wolkenfeld entfernt');
       hud.showToast('☁️ Wolkenfeld hinzugefügt');
     },
 
@@ -413,7 +555,7 @@ function bootstrap(): void {
         seed: Math.floor(Math.random() * 999999)
       });
       applySkyAndClouds(false, false, false, false, true);
-      persistScene();
+      commitStep('sky', 'Gewitterwolke hinzugefügt', 'Gewitterwolke entfernt');
       hud.showToast('⛈️ Gewitterwolke hinzugefügt');
     },
 
@@ -429,7 +571,7 @@ function bootstrap(): void {
         seed: Math.floor(Math.random() * 999999)
       });
       applySkyAndClouds(false, true);
-      persistScene();
+      commitStep('sky', 'Nebelschwaden hinzugefügt', 'Nebelschwaden entfernt');
       hud.showToast('🌫️ Nebelschwaden hinzugefügt');
     },
 
@@ -482,7 +624,7 @@ function bootstrap(): void {
         peakElevation
       });
       applySkyAndClouds(false, false, true, false);
-      persistScene();
+      commitStep('sky', 'Regenbogen hinzugefügt', 'Regenbogen entfernt');
       hud.showToast('🌈 Regenbogen hinzugefügt');
     },
 
@@ -499,9 +641,38 @@ function bootstrap(): void {
         seed: Math.floor(Math.random() * 999999)
       });
       applySkyAndClouds(false, false, false, true);
-      persistScene();
+      commitStep('sky', 'Nordlicht hinzugefügt', 'Nordlicht entfernt');
       hud.showToast('🌌 Nordlicht hinzugefügt');
-    }
+    },
+
+    onSkyEraseStrokeComplete(stroke: ScreenPoint[]) {
+      const { width, height } = editOverlay.getSize();
+      const paths = skyElementPaths();
+      const hits = [...pickSkyElements(stroke, paths, sceneManager.camera, width, height)];
+      if (hits.length === 0) {
+        hud.showToast(
+          paths.length === 0
+            ? 'Am Himmel gibt es gerade nichts zu entfernen'
+            : 'Tippe direkt auf eine der markierten Linien am Himmel'
+        );
+        return;
+      }
+
+      const removed = new Set(hits.map((hit) => hit.element));
+      const keep = (element: object): boolean => !removed.has(element);
+      state.sky.clouds = state.sky.clouds.filter(keep);
+      state.sky.stormClouds = state.sky.stormClouds.filter(keep);
+      state.sky.mist = state.sky.mist.filter(keep);
+      state.sky.rainbows = state.sky.rainbows.filter(keep);
+      state.sky.auroras = state.sky.auroras.filter(keep);
+      rebuildSkyElements(hits.map((hit) => hit.kind));
+
+      const name = describeRemoved(hits.map((hit) => SKY_ELEMENT_LABELS[hit.kind]));
+      const recorded = commitStep('sky', `${name} entfernt`, `${name} wieder da`);
+      showRemovedToast(`${name} entfernt`, recorded);
+    },
+
+    getSkyElementPaths: skyElementPaths
   });
 
   // HUD-Controller anbinden
@@ -522,7 +693,7 @@ function bootstrap(): void {
     async onSelectSpecies(species) {
       if (species === state.species) return;
       const confirmed = await hud.showConfirmDialog(
-        'Mit der Auswahl einer neuen Kategorie wird der aktuelle Baum inkl. aller platzierten Objekte und Himmels-Elemente gelöscht. Fortfahren?'
+        'Mit einer neuen Baumart beginnst du eine neue Szene: Dein Baum, alle platzierten Objekte und die Himmels-Elemente werden entfernt. Mit ↩ kannst du sie danach zurückholen. Fortfahren?'
       );
       if (!confirmed) return;
 
@@ -539,19 +710,25 @@ function bootstrap(): void {
 
       state.setSpecies(species);
       currentSketch = createPresetSketch(species);
-      sketchHistory.length = 0;
       editOverlay.setSketch(currentSketch);
       rebuildTree(species, currentSketch, state.treeSeed);
-      syncObjectMeta();
-      hud.showToast('Baumart gewechselt — alle Objekte & Himmels-Elemente zurückgesetzt');
+      updateObjectMeta();
+      const recorded = commitStep(
+        null,
+        `Neue Baumart: ${SPECIES_CONFIGS[species].name}`,
+        'Vorherige Szene wieder da'
+      );
+      showRemovedToast('Baumart gewechselt — neue Szene begonnen', recorded);
     },
 
     onSelectFoliageStyle(style) {
       if (style === state.foliageStyle) return;
+      const previousStyle = state.foliageStyle;
       state.setFoliageStyle(style);
       // Nur das Laub wechseln: eine noch nicht erzeugte Skizze darf den Baum nicht verändern
       rebuildTree(state.species, treeSketch, state.treeSeed);
-      persistScene();
+      const name = (s: FoliageStyle) => `Laub-Stil: ${s === 'realistic' ? 'Realistisch' : 'Abstrakt'}`;
+      commitStep('tree', name(style), name(previousStyle));
       hud.showToast(
         style === 'realistic'
           ? '🍃 Laub-Stil: Realistisch (Einzelblätter & feine Zweige)'
@@ -563,53 +740,20 @@ function bootstrap(): void {
       state.setTreeBrush(brush);
     },
 
-    onUndoSketchStroke() {
-      const last = sketchHistory.pop();
-      if (last === 'trunk' && currentSketch.trunkStrokes.length > 0) {
-        currentSketch = {
-          ...currentSketch,
-          trunkStrokes: currentSketch.trunkStrokes.slice(0, -1)
-        };
-      } else if (last === 'canopy' && currentSketch.canopyStrokes.length > 0) {
-        currentSketch = {
-          ...currentSketch,
-          canopyStrokes: currentSketch.canopyStrokes.slice(0, -1)
-        };
-      } else if (state.treeBrush === 'trunk' && currentSketch.trunkStrokes.length > 0) {
-        currentSketch = {
-          ...currentSketch,
-          trunkStrokes: currentSketch.trunkStrokes.slice(0, -1)
-        };
-      } else if (currentSketch.canopyStrokes.length > 0) {
-        currentSketch = {
-          ...currentSketch,
-          canopyStrokes: currentSketch.canopyStrokes.slice(0, -1)
-        };
-      } else if (currentSketch.trunkStrokes.length > 0) {
-        currentSketch = {
-          ...currentSketch,
-          trunkStrokes: currentSketch.trunkStrokes.slice(0, -1)
-        };
-      } else {
-        return;
-      }
-      editOverlay.setSketch(currentSketch);
-    },
-
     onClearSketch() {
       currentSketch = { canopyStrokes: [], trunkStrokes: [] };
-      sketchHistory.length = 0;
       editOverlay.setSketch(currentSketch);
-      hud.showToast('Skizze geleert — zeichne eine neue Baumform!');
+      const recorded = commitStep('tree', 'Skizze geleert', 'Skizze wieder da');
+      showRemovedToast('Skizze geleert — zeichne eine neue Baumform!', recorded);
     },
 
     onLoadPresetSketch() {
       currentSketch = createPresetSketch(state.species);
-      sketchHistory.length = 0;
       editOverlay.setSketch(currentSketch);
       rebuildTree(state.species, currentSketch, state.treeSeed);
-      persistScene();
-      hud.showToast('Beispiel-Skizze geladen');
+      updateObjectMeta();
+      const recorded = commitStep('tree', 'Beispiel-Skizze geladen', 'Vorheriger Baum');
+      showRemovedToast('Beispiel-Skizze geladen', recorded);
     },
 
     onGenerateTree(newSeed) {
@@ -617,11 +761,16 @@ function bootstrap(): void {
         hud.showToast('Bitte zuerst eine Baumkrone zeichnen (oder Beispiel wählen)');
         return;
       }
+      if (!newSeed && currentSketch === treeSketch) {
+        hud.showToast('Der Baum passt schon zu deiner Skizze — „Variieren“ verändert ihn');
+        return;
+      }
       if (newSeed) {
         state.treeSeed = Math.floor(Math.random() * 999_999);
       }
       rebuildTree(state.species, currentSketch, state.treeSeed);
-      persistScene();
+      updateObjectMeta();
+      commitStep('tree', newSeed ? 'Neue Baum-Variante' : 'Neuer Baum', 'Vorheriger Baum');
       hud.showToast('✨ 3D-Baum aus deiner 2D-Skizze erzeugt!');
     },
 
@@ -647,24 +796,24 @@ function bootstrap(): void {
       syncEditCameraAndVisuals();
     },
 
-    onUndoObject() {
-      if (objectManager.removeLast()) {
-        hud.showToast('Letztes Objekt rückgängig gemacht');
-        syncObjectMeta();
-      }
+    onUndo() {
+      travelHistory('undo');
+    },
+
+    onRedo() {
+      travelHistory('redo');
     },
 
     onClearObjectsInActiveCategory() {
       if (state.objectCategory === 'all') {
         objectManager.clear();
-        hud.showToast(`${CATEGORY_TOAST_LABELS.all} entfernt`);
       } else {
-        const removed = objectManager.removeByCategory(state.objectCategory);
-        if (removed > 0) {
-          hud.showToast(`${CATEGORY_TOAST_LABELS[state.objectCategory]} (${removed}) entfernt`);
-        }
+        objectManager.removeByCategory(state.objectCategory);
       }
-      syncObjectMeta();
+      updateObjectMeta();
+      const name = CATEGORY_TOAST_LABELS[state.objectCategory];
+      const recorded = commitStep('objects', `${name} entfernt`, `${name} wieder da`);
+      showRemovedToast(`${name} entfernt`, recorded);
     },
 
     onSelectSkyCategory(category: SkyCategory) {
@@ -675,10 +824,16 @@ function bootstrap(): void {
         category === 'clouds' &&
         state.skyTool !== 'clouds' &&
         state.skyTool !== 'storm' &&
-        state.skyTool !== 'mist'
+        state.skyTool !== 'mist' &&
+        state.skyTool !== 'erase'
       ) {
         state.skyTool = 'clouds';
-      } else if (category === 'effects' && state.skyTool !== 'rainbow' && state.skyTool !== 'aurora') {
+      } else if (
+        category === 'effects' &&
+        state.skyTool !== 'rainbow' &&
+        state.skyTool !== 'aurora' &&
+        state.skyTool !== 'erase'
+      ) {
         state.skyTool = 'rainbow';
       }
       state.emit();
@@ -693,70 +848,54 @@ function bootstrap(): void {
     },
 
     onSelectSkyBody(body) {
+      const previousBody = state.sky.body;
       state.sky.body = body;
       if (body === 'sun' && state.sky.mood === 'moonlit') {
         state.sky.mood = 'twilight';
       } else if (body === 'moon' && state.sky.mood === 'day') {
         state.sky.mood = 'moonlit';
       }
-      state.emit();
       applySkyAndClouds(false, false);
-      persistScene();
+      commitStep('sky', `${BODY_LABELS[body]} am Himmel`, `${BODY_LABELS[previousBody]} am Himmel`);
     },
 
     onSelectSkyMood(mood: SkyMood) {
+      const previousMood = state.sky.mood;
       state.sky.mood = mood;
       state.sky.body =
         mood === 'moonlit' ? 'moon' : mood === 'day' || mood === 'dawn' ? 'sun' : state.sky.body;
-      state.emit();
       applySkyAndClouds(false, false, false);
-      persistScene();
+      commitStep('sky', MOOD_LABELS[mood], MOOD_LABELS[previousMood]);
     },
 
     onSelectWeather(weather: WeatherType) {
+      const previousWeather = state.sky.weather;
       state.sky.weather = weather;
-      state.emit();
       weatherSystem.setWeather(weather);
       groundClearing.setSnowTarget(weather === 'snow');
       syncAudioContext();
-      persistScene();
-      const label = weather === 'rain' ? '🌧️ Regen aktiviert' : weather === 'snow' ? '❄️ Schneefall aktiviert' : '✨ Klares Wetter';
-      hud.showToast(label);
+      commitStep('sky', WEATHER_LABELS[weather], WEATHER_LABELS[previousWeather]);
+      hud.showToast(WEATHER_LABELS[weather]);
     },
 
     onClearClouds() {
-      state.sky.clouds = [];
-      applySkyAndClouds(true, false, false);
-      persistScene();
-      hud.showToast('Wolken gelöscht');
+      clearSkyElements('clouds', 'Wolken');
     },
 
     onClearStormClouds() {
-      state.sky.stormClouds = [];
-      applySkyAndClouds(false, false, false, false, true);
-      persistScene();
-      hud.showToast('Gewitterwolken gelöscht');
+      clearSkyElements('stormClouds', 'Gewitterwolken');
     },
 
     onClearMist() {
-      state.sky.mist = [];
-      applySkyAndClouds(false, true, false);
-      persistScene();
-      hud.showToast('Nebelschwaden gelöscht');
+      clearSkyElements('mist', 'Nebelschwaden');
     },
 
     onClearRainbows() {
-      state.sky.rainbows = [];
-      applySkyAndClouds(false, false, true, false);
-      persistScene();
-      hud.showToast('Regenbogen gelöscht');
+      clearSkyElements('rainbows', 'Regenbögen');
     },
 
     onClearAuroras() {
-      state.sky.auroras = [];
-      applySkyAndClouds(false, false, false, true);
-      persistScene();
-      hud.showToast('Nordlichter gelöscht');
+      clearSkyElements('auroras', 'Nordlichter');
     },
 
     onSetWindStrength(value) {
@@ -789,21 +928,21 @@ function bootstrap(): void {
     },
 
     onQuickToggleDayNight() {
-      const cycle: Array<{ mood: SkyMood; body: 'moon' | 'sun'; label: string }> = [
-        { mood: 'moonlit', body: 'moon', label: '🌙 Mondnacht' },
-        { mood: 'dawn', body: 'sun', label: '🌤️ Morgenlicht' },
-        { mood: 'day', body: 'sun', label: '☀️ Märchen-Tag' },
-        { mood: 'twilight', body: 'sun', label: '🌅 Dämmerung' }
+      const cycle: Array<{ mood: SkyMood; body: SkyBodyType }> = [
+        { mood: 'moonlit', body: 'moon' },
+        { mood: 'dawn', body: 'sun' },
+        { mood: 'day', body: 'sun' },
+        { mood: 'twilight', body: 'sun' }
       ];
-      const idx = cycle.findIndex((step) => step.mood === state.sky.mood);
+      const previousMood = state.sky.mood;
+      const idx = cycle.findIndex((step) => step.mood === previousMood);
       const next = cycle[(idx + 1) % cycle.length];
 
       state.sky.mood = next.mood;
       state.sky.body = next.body;
-      state.emit();
       applySkyAndClouds(false, false, false, false);
-      persistScene();
-      hud.showToast(next.label);
+      commitStep('sky', MOOD_LABELS[next.mood], MOOD_LABELS[previousMood]);
+      hud.showToast(MOOD_LABELS[next.mood]);
     },
 
     onTakeScreenshot() {
@@ -839,8 +978,8 @@ function bootstrap(): void {
         return;
       }
       loadSerializedScene(scene);
-      persistScene();
-      hud.showToast('📂 Szene erfolgreich geladen!');
+      const recorded = commitStep(null, 'Szene geladen', 'Vorherige Szene wieder da');
+      showRemovedToast('📂 Szene erfolgreich geladen!', recorded);
     }
   });
 
@@ -861,19 +1000,13 @@ function bootstrap(): void {
     const savedTreeSketch = saved.sketch ?? createPresetSketch(state.species);
     rebuildTree(state.species, savedTreeSketch, state.treeSeed);
     currentSketch = saved.draftSketch ?? savedTreeSketch;
-    sketchHistory.length = 0;
     editOverlay.setSketch(currentSketch);
     objectManager.loadSerialized(saved.objects);
     // Abwärtskompatibilität: ältere gespeicherte Szenen erhalten einmalig die harmonischen Default-Steine
     if (!saved.stonesManaged && objectManager.getCountByCategory('stones') === 0) {
       spawnDefaultClearingStones();
     }
-    syncGrassWithStones();
-    syncAudioContext();
-    state.objectCount = objectManager.getCount();
-    state.activeCategoryCount = computeCategoryCount();
-    state.canUndo = state.objectCount > 0;
-    state.emit();
+    updateObjectMeta();
   };
 
   const startFreshScene = (): void => {
@@ -885,7 +1018,8 @@ function bootstrap(): void {
     rebuildTree(state.species, currentSketch, state.treeSeed);
     spawnDefaultClearingStones();
     spawnEnchantedStarterObjects(currentTree, objectManager, groundClearing);
-    syncObjectMeta();
+    updateObjectMeta();
+    persistScene();
   };
 
   const stored = state.loadFromStorage();
@@ -898,6 +1032,7 @@ function bootstrap(): void {
     }
     startFreshScene();
   }
+  const history = new SceneHistory(captureScene());
 
   state.subscribe((snap) => {
     hud.render(snap);
@@ -908,6 +1043,14 @@ function bootstrap(): void {
     sceneManager.resize();
     editOverlay.resize();
     hud.render(state.getSnapshot());
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const shortcut = getHistoryShortcut(e);
+    if (!shortcut || hud.isDialogOpen()) return;
+    // Strg+Y würde sonst z. B. den Browser-Verlauf öffnen
+    e.preventDefault();
+    travelHistory(shortcut);
   });
 
   // Im Hintergrund stoppt der Browser nur das Bild, der Ton liefe sonst weiter

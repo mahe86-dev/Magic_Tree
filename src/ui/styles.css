@@ -402,12 +402,19 @@ body,
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .dock-header-btns {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.history-btn {
+  min-width: 46px;
+  padding: 4px 10px;
+  font-size: 1.05rem;
 }
 
 .dock-mini-btn {
@@ -531,6 +538,11 @@ body,
   left: 50%;
   transform: translateX(-50%) translateY(-10px);
   padding: 9px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: 94vw;
   border-radius: var(--radius-pill);
   background: rgba(14, 26, 46, 0.92);
   border: 1px solid rgba(118, 245, 198, 0.55);
@@ -538,15 +550,35 @@ body,
   font-size: 0.85rem;
   font-weight: 600;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition: opacity 0.22s ease, transform 0.22s ease, visibility 0.22s;
   z-index: 50;
   box-shadow: var(--shadow-soft);
 }
 
 .toast.visible {
   opacity: 1;
+  visibility: visible;
   transform: translateX(-50%) translateY(0);
+}
+
+.toast.has-action {
+  padding: 6px 6px 6px 18px;
+}
+
+.toast.visible.has-action {
+  pointer-events: auto;
+}
+
+/* Ein ausgeblendeter „Rückgängig“-Knopf darf nicht unsichtbar anklickbar bleiben */
+.toast:not(.visible) .toast-action {
+  pointer-events: none;
+}
+
+.toast-action {
+  border-color: rgba(118, 245, 198, 0.55);
+  border-radius: var(--radius-pill);
 }
 
 .hidden-input {
