@@ -452,10 +452,11 @@ export const SquirrelPlugin: SceneObjectPlugin = {
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const skel = ctx.getSkeleton();
     const perch =
-      payload.perchPoint ??
-      (skel && skel.perchPoints.length > 0
-        ? skel.perchPoints[seed % skel.perchPoints.length]
-        : null);
+      payload.perchPoint !== undefined
+        ? payload.perchPoint
+        : skel && skel.perchPoints.length > 0
+          ? skel.perchPoints[seed % skel.perchPoints.length]
+          : null;
     if (!perch) return null;
 
     const data: SerializedSquirrelData = {

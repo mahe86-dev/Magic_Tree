@@ -79,4 +79,40 @@ describe('SketchToVolume', () => {
     expect(env.guideBranches[0].points.length).toBeGreaterThanOrEqual(3);
     expect(env.guideBranches[1].points.length).toBeGreaterThanOrEqual(3);
   });
+
+  describe('Krone in mehreren Strichen', () => {
+    const arc = (fromDeg: number, toDeg: number) =>
+      Array.from({ length: 24 }, (_, i) => {
+        const a = ((fromDeg + ((toDeg - fromDeg) * i) / 23) * Math.PI) / 180;
+        return { x: 3.4 * Math.cos(a), y: 5.7 + 2.5 * Math.sin(a) };
+      });
+    const build = (...canopyStrokes: ReturnType<typeof arc>[]) =>
+      buildVolumeFromSketch({ canopyStrokes, trunkStrokes: [] });
+    const filled = (env: ReturnType<typeof build>) => env.halfDepthGrid.filter((d) => d > 0).length;
+    const whole = filled(build(arc(0, 360)));
+
+    it.each([
+      ['zwei Hälften', [arc(90, 270), arc(-90, 90)]],
+      ['drei Bögen in beliebiger Richtung', [arc(0, 120), arc(240, 120), arc(240, 360)]],
+      ['sechs kurze Bögen', [0, 60, 120, 180, 240, 300].map((a) => arc(a, a + 60))],
+      ['Bögen mit deutlichen Lücken', [arc(110, 250), arc(-70, 70)]]
+    ])('füllt %s wie einen geschlossenen Umriss', (_name, strokes) => {
+      const env = build(...strokes);
+      expect(env.contains2D(0, 5.7)).toBe(true);
+      expect(filled(env)).toBeGreaterThan(whole * 0.93);
+    });
+
+    it('füllt einen offenen Bogen bis zur Verbindungslinie seiner Enden', () => {
+      const env = build(arc(0, 180));
+      expect(env.contains2D(0, 6.8)).toBe(true);
+      expect(env.contains2D(0, 4.2)).toBe(false);
+    });
+
+    it('verbindet weit auseinanderliegende Kronenteile nicht', () => {
+      const puff = (cx: number) => arc(0, 360).map((p) => ({ x: cx + p.x * 0.3, y: p.y }));
+      const env = build(puff(-4), puff(4));
+      expect(env.contains2D(-4, 5.7)).toBe(true);
+      expect(env.contains2D(0, 5.7)).toBe(false);
+    });
+  });
 });

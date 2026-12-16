@@ -44,4 +44,41 @@ describe('TreeGenerator (alle 4 Baumarten)', () => {
       realisticTree.dispose();
     });
   }
+
+  it('verknüpft jedes Segment mit dem Segment, aus dem es herauswächst', () => {
+    for (const { id } of SPECIES_LIST) {
+      const { segments } = generateTreeFromSketch(id, createPresetSketch(id), 1337).skeleton;
+      const byId = new Map(segments.map((s) => [s.id, s]));
+      for (const seg of segments) {
+        if (seg.parentId === null) expect(seg.start.y).toBeLessThan(0.01);
+        else expect(byId.get(seg.parentId)!.end.distanceTo(seg.start)).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it.each(['oak', 'willow', 'birch'] as const)(
+    'lässt auch eine weit neben dem Stamm gezeichnete Krone voll austreiben (%s)',
+    (species) => {
+      const crownAt = (cx: number) =>
+        Array.from({ length: 30 }, (_, i) => {
+          const a = (i / 29) * Math.PI * 2;
+          return { x: cx + 1.8 * Math.cos(a), y: 5.7 + 2.2 * Math.sin(a) };
+        });
+      const trunk = [
+        [{ x: -4, y: 0 }, { x: -4, y: 4 }],
+        [{ x: -4, y: 3 }, { x: -5, y: 4 }]
+      ];
+      const grow = (cx: number) =>
+        generateTreeFromSketch(species, { canopyStrokes: [crownAt(cx)], trunkStrokes: trunk }, 1);
+      const inCrown = (tree: ReturnType<typeof grow>, cx: number) =>
+        tree.skeleton.segments.filter(
+          (s) => !s.isTrunk && Math.abs(s.end.x - cx) < 2.3 && Math.abs(s.end.y - 5.7) < 2.7
+        ).length;
+
+      const near = inCrown(grow(-4), -4);
+      const far = inCrown(grow(4), 4);
+      expect(near).toBeGreaterThan(20);
+      expect(far).toBeGreaterThan(near * 0.5);
+    }
+  );
 });

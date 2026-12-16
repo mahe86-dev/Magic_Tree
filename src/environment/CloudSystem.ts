@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CloudStrokeData } from '../core/AppState';
 import type { WindSystem } from '../core/WindSystem';
 import { createRng, randRange } from '../utils/rng';
+import { averageAzimuth } from './skyMath';
 import { SKY_RADIUS } from './SkySystem';
 
 export const CLOUD_SPHERE_RADIUS = SKY_RADIUS * 0.72;
@@ -89,13 +90,9 @@ export class CloudSystem {
     const materials: THREE.MeshStandardMaterial[] = [];
 
     // Mittlere Position für Lichtberechnung
-    let avgAz = 0;
+    const avgAz = averageAzimuth(stroke.points);
     let avgEl = 0;
-    for (const p of stroke.points) {
-      avgAz += p.azimuth;
-      avgEl += p.elevation;
-    }
-    avgAz /= stroke.points.length;
+    for (const p of stroke.points) avgEl += p.elevation;
     avgEl /= stroke.points.length;
 
     const cloudDist = CLOUD_SPHERE_RADIUS;

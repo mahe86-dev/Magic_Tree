@@ -14,6 +14,8 @@ interface SerializedFireflyData {
   rx: number;
   ry: number;
   rz: number;
+  /** Drehung der Zone um die Hochachse (Blickrichtung beim Malen) */
+  rotY?: number;
   count: number;
 }
 
@@ -40,6 +42,8 @@ function buildFireflyInstance(
   group.name = id;
 
   const anchor = new THREE.Vector3(zone.cx, zone.cy, zone.cz);
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const rotY = zone.rotY ?? 0;
   const geom = new THREE.SphereGeometry(0.048, 8, 8);
   const bugs: FireflyBug[] = [];
 
@@ -58,7 +62,7 @@ function buildFireflyInstance(
       randRange(rng, -zone.rx, zone.rx),
       randRange(rng, -zone.ry, zone.ry),
       randRange(rng, -zone.rz, zone.rz)
-    );
+    ).applyAxisAngle(upAxis, rotY);
     mesh.position.copy(anchor).add(baseOffset);
     group.add(mesh);
 
@@ -132,6 +136,7 @@ export const FireflyPlugin: SceneObjectPlugin = {
       rx: z.radiusX,
       ry: z.radiusY,
       rz: z.radiusZ,
+      rotY: z.rotY ?? 0,
       count: 20
     };
     return buildFireflyInstance(id, seed, data);
@@ -145,6 +150,7 @@ export const FireflyPlugin: SceneObjectPlugin = {
       rx: Number(data.rx ?? 2),
       ry: Number(data.ry ?? 1.6),
       rz: Number(data.rz ?? 2),
+      rotY: Number(data.rotY ?? 0),
       count: Number(data.count ?? 20)
     };
     return buildFireflyInstance(id, seed, zone);

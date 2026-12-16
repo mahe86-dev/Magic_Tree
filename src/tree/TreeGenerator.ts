@@ -295,7 +295,11 @@ function growColonizedSkeleton(
     }
 
     attractors = remaining;
-    if (influences.size === 0) break;
+    if (influences.size === 0) {
+      // Krone (oder ein Teil davon) liegt außer Reichweite, z. B. weit neben dem Stamm gezeichnet
+      if (!growLimbTowards(nodes, attractors, Math.max(0, trunkPath.length - 2), cfg, maxNodes)) break;
+      continue;
+    }
 
     let addedAny = false;
     for (const [nodeId, inf] of influences) {
@@ -357,6 +361,60 @@ function growColonizedSkeleton(
   }
 
   return nodes;
+}
+
+/**
+ * Lässt einen kräftigen Tragast vom nächstgelegenen Astknoten bis zum nächsten noch unerreichten
+ * Kronenpunkt wachsen. Ohne ihn bliebe eine abseits des Stamms gezeichnete Krone fast kahl.
+ */
+function growLimbTowards(
+  nodes: GrowthNode[],
+  attractors: THREE.Vector3[],
+  startIdx: number,
+  cfg: SpeciesConfig,
+  maxNodes: number
+): boolean {
+  let from: GrowthNode | null = null;
+  let target: THREE.Vector3 | null = null;
+  let bestDistSq = Infinity;
+  for (const att of attractors) {
+    for (let i = startIdx; i < nodes.length; i++) {
+      const dSq = nodes[i].position.distanceToSquared(att);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        from = nodes[i];
+        target = att;
+      }
+    }
+  }
+  if (!from || !target) return false;
+
+  const origin = from.position.clone();
+  const dist = Math.sqrt(bestDistSq);
+  const steps = Math.max(1, Math.round(dist / cfg.stepLength));
+  if (nodes.length + steps >= maxNodes) return false;
+
+  let parent = from;
+  for (let s = 1; s <= steps; s++) {
+    const t = s / steps;
+    const position = origin.clone().lerp(target, t);
+    position.y += Math.sin(t * Math.PI) * dist * 0.07;
+    const node: GrowthNode = {
+      id: nodes.length,
+      parentId: parent.id,
+      position,
+      dir: position.clone().sub(parent.position).normalize(),
+      radius: cfg.trunkRadiusBase * 0.34,
+      depth: parent.depth + 1,
+      isTrunk: false,
+      isGuideBranch: true,
+      children: []
+    };
+    parent.children.push(node.id);
+    nodes.push(node);
+    parent = node;
+  }
+  return true;
 }
 
 /**
@@ -667,6 +725,8 @@ function buildSkeletonMetadata(
   }));
 
   const segments: BranchSegment[] = [];
+  // Segment, das im jeweiligen Knoten endet -> Vorgänger für alle dort abzweigenden Segmente
+  const segmentIdByEndNode = new Map<number, number>();
   const bounds = new THREE.Box3();
   const perchCandidates: PerchPoint[] = [];
 
@@ -676,7 +736,7 @@ function buildSkeletonMetadata(
     const parent = growthNodes[n.parentId];
     const seg: BranchSegment = {
       id: segments.length,
-      parentId: parent.parentId,
+      parentId: segmentIdByEndNode.get(parent.id) ?? null,
       start: parent.position.clone(),
       end: n.position.clone(),
       radiusStart: parent.radius,
@@ -685,6 +745,7 @@ function buildSkeletonMetadata(
       isTrunk: n.isTrunk && parent.isTrunk
     };
     segments.push(seg);
+    segmentIdByEndNode.set(n.id, seg.id);
 
     // Sitzpunkte (PerchPoints) für Eule & Spatzen auf stabilen, nicht zu steilen Ästen sammeln
     // Gezeichnete Hauptäste werden bevorzugt berücksichtigt, damit Tiere gezielt dort sitzen können

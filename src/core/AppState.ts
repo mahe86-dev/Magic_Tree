@@ -1,4 +1,5 @@
 import type { FoliageStyle, TreeSpeciesId, TreeSketchData } from '../tree/types';
+import { parseSerializedScene } from './sceneValidation';
 
 export type AppMode = 'view' | 'edit';
 export type EditTab = 'tree' | 'objects' | 'sky';
@@ -63,7 +64,10 @@ export interface SerializedScene {
   species: TreeSpeciesId;
   foliageStyle?: FoliageStyle;
   treeSeed: number;
-  sketch: TreeSketchData;
+  /** Skizze, aus der der angezeigte Baum gewachsen ist (fehlt sie, gilt die Beispielskizze der Art) */
+  sketch?: TreeSketchData;
+  /** Begonnene, noch nicht zu einem Baum erzeugte Skizze */
+  draftSketch?: TreeSketchData;
   sky: SkyStateData;
   windStrength: number;
   soundVolume?: number;
@@ -96,6 +100,7 @@ export interface AppStateSnapshot {
 type StateListener = (state: AppStateSnapshot) => void;
 
 const STORAGE_KEY = 'magic-tree-scene-v1';
+const UNREADABLE_BACKUP_KEY = `${STORAGE_KEY}-unreadable`;
 
 export class AppState {
   private listeners = new Set<StateListener>();
@@ -249,15 +254,30 @@ export class AppState {
     }
   }
 
-  public loadFromStorage(): SerializedScene | null {
+  /** Liefert die gespeicherte Szene; `unreadable` = es gab eine, sie ist aber nicht lesbar. */
+  public loadFromStorage(): { scene: SerializedScene | null; unreadable: boolean } {
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(STORAGE_KEY);
+    } catch {
+      // Storage im Private-Mode blockiert -> wie ein Erststart behandeln
+    }
+    if (!raw) return { scene: null, unreadable: false };
+    try {
+      const scene = parseSerializedScene(JSON.parse(raw));
+      return { scene, unreadable: scene === null };
+    } catch {
+      return { scene: null, unreadable: true };
+    }
+  }
+
+  /** Legt einen nicht ladbaren Speicherstand beiseite, bevor ihn die Startszene überschreibt. */
+  public backupUnreadableScene(): void {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as SerializedScene;
-      if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
-      return parsed;
+      if (raw) localStorage.setItem(UNREADABLE_BACKUP_KEY, raw);
     } catch {
-      return null;
+      // Ohne verfügbaren Storage gibt es nichts zu sichern
     }
   }
 }

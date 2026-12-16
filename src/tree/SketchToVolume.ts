@@ -87,18 +87,16 @@ export function buildVolumeFromSketch(
   const cellH = height / gridRows;
 
   // 1. Rasterisierung der 2D-Skizze:
-  //    a) Geschlossene/umrissartige Striche werden als Polygon gefüllt (Point-in-Polygon)
-  //    b) Offene Striche werden als dicke Pinselstriche rasterisiert
+  //    a) Jeder Strich wird wie in der Zeichen-Vorschau als Fläche gefüllt (offene Enden gerade verbunden)
+  //    b) Zusätzlich wird er als dicker Pinselstrich rasterisiert
+  //    c) Mehrere offene Striche, deren Enden zueinander passen, bilden einen gemeinsamen Umriss
+  //    d) Rundum eingeschlossene Lücken werden gefüllt, damit keine hohle Krone entsteht
   const strokeRadius = Math.max(0.38, Math.min(width, height) * 0.09);
   const strokeRadiusSq = strokeRadius * strokeRadius;
 
   for (const rawStroke of canopyStrokes) {
     const stroke = resamplePolyline(rawStroke, 0.14);
-    const start = stroke[0];
-    const end = stroke[stroke.length - 1];
-    const loopDist = Math.hypot(start.x - end.x, start.y - end.y);
-    const diag = Math.hypot(width, height);
-    const treatAsPolygon = stroke.length >= 6 && loopDist < diag * 0.45;
+    const treatAsPolygon = stroke.length >= 6;
 
     for (let row = 0; row < gridRows; row++) {
       const cy = minY + (row + 0.5) * cellH;
@@ -122,6 +120,19 @@ export function buildVolumeFromSketch(
       }
     }
   }
+
+  for (const outline of joinOpenStrokes(canopyStrokes, Math.hypot(width, height) * 0.3)) {
+    for (let row = 0; row < gridRows; row++) {
+      const cy = minY + (row + 0.5) * cellH;
+      for (let col = 0; col < gridCols; col++) {
+        const idx = row * gridCols + col;
+        if (mask[idx] === 0 && pointInPolygon(minX + (col + 0.5) * cellW, cy, outline)) {
+          mask[idx] = 1;
+        }
+      }
+    }
+  }
+  fillEnclosedHoles(mask, gridCols, gridRows);
 
   // Sicherstellen, dass mindestens ein Kernbereich gefüllt ist
   let filledCount = 0;
@@ -463,6 +474,83 @@ function computeInteriorDistanceField(
   }
 
   return dist;
+}
+
+/**
+ * Setzt einen in mehreren Zügen gezeichneten Umriss (z. B. linke + rechte Hälfte) wieder zusammen:
+ * Offene Striche werden an ihren nächstgelegenen Enden zu geschlossenen Linienzügen verkettet.
+ */
+function joinOpenStrokes(strokes: Point2D[][], maxGap: number): Point2D[][] {
+  const gap = (a: Point2D, b: Point2D): number => Math.hypot(a.x - b.x, a.y - b.y);
+  const open = strokes.filter((s) => gap(s[0], s[s.length - 1]) > polylineLength(s) * 0.25);
+  const outlines: Point2D[][] = [];
+
+  while (open.length > 0) {
+    let chain = [...open.shift()!];
+    let parts = 1;
+
+    for (;;) {
+      const head = chain[0];
+      const tail = chain[chain.length - 1];
+      let best: { index: number; dist: number; join: () => Point2D[] } | null = null;
+      for (let i = 0; i < open.length; i++) {
+        const s = open[i];
+        const first = s[0];
+        const last = s[s.length - 1];
+        const current = chain;
+        const options: Array<{ dist: number; join: () => Point2D[] }> = [
+          { dist: gap(tail, first), join: () => [...current, ...s] },
+          { dist: gap(tail, last), join: () => [...current, ...[...s].reverse()] },
+          { dist: gap(head, last), join: () => [...s, ...current] },
+          { dist: gap(head, first), join: () => [...[...s].reverse(), ...current] }
+        ];
+        for (const opt of options) {
+          if (opt.dist <= maxGap && (!best || opt.dist < best.dist)) best = { index: i, ...opt };
+        }
+      }
+      if (!best) break;
+      chain = best.join();
+      open.splice(best.index, 1);
+      parts++;
+    }
+
+    if (parts > 1) outlines.push(chain);
+  }
+  return outlines;
+}
+
+/** Füllt alle leeren Zellen, die vom Rand des Rasters aus nicht erreichbar sind. */
+function fillEnclosedHoles(mask: Uint8Array, cols: number, rows: number): void {
+  const outside = new Uint8Array(mask.length);
+  const stack: number[] = [];
+  const visit = (col: number, row: number): void => {
+    if (col < 0 || col >= cols || row < 0 || row >= rows) return;
+    const idx = row * cols + col;
+    if (mask[idx] === 1 || outside[idx] === 1) return;
+    outside[idx] = 1;
+    stack.push(idx);
+  };
+
+  for (let c = 0; c < cols; c++) {
+    visit(c, 0);
+    visit(c, rows - 1);
+  }
+  for (let r = 0; r < rows; r++) {
+    visit(0, r);
+    visit(cols - 1, r);
+  }
+  while (stack.length > 0) {
+    const idx = stack.pop()!;
+    const c = idx % cols;
+    const r = (idx - c) / cols;
+    visit(c - 1, r);
+    visit(c + 1, r);
+    visit(c, r - 1);
+    visit(c, r + 1);
+  }
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] === 0 && outside[i] === 0) mask[i] = 1;
+  }
 }
 
 function pointInPolygon(x: number, y: number, poly: Point2D[]): boolean {

@@ -6,6 +6,7 @@ import type {
   PlacementPayload,
   SceneObjectPlugin
 } from '../types';
+import { findNearestBranchPoint } from '../treeAttachment';
 
 interface SerializedVineAnchor {
   x: number;
@@ -261,5 +262,44 @@ export const LianaPlugin: SceneObjectPlugin = {
     const anchors = Array.isArray(data.anchors) ? (data.anchors as SerializedVineAnchor[]) : [];
     const arches = Array.isArray(data.arches) ? (data.arches as SerializedVineArch[]) : [];
     return buildLianaInstance(id, seed, anchors, arches);
+  },
+
+  adaptDataToTree(data, _seed, { current }) {
+    const anchors = Array.isArray(data.anchors) ? (data.anchors as SerializedVineAnchor[]) : [];
+    const arches = Array.isArray(data.arches) ? (data.arches as SerializedVineArch[]) : [];
+    let moved = false;
+
+    const nextAnchors = anchors.map((a) => {
+      const from = new THREE.Vector3(a.x, a.y, a.z);
+      const to = findNearestBranchPoint(from, current);
+      if (!to || to.distanceTo(from) < 1e-4) return a;
+      moved = true;
+      // Lose Enden sollen auch an tieferen Ästen nicht im Boden verschwinden
+      const dropLength = Math.min(a.dropLength, Math.max(0.7, to.y - 0.35));
+      return { x: to.x, y: to.y, z: to.z, dropLength };
+    });
+
+    const nextArches = arches.map((a) => {
+      const fromStart = new THREE.Vector3(a.sx, a.sy, a.sz);
+      const fromEnd = new THREE.Vector3(a.ex, a.ey, a.ez);
+      const start = findNearestBranchPoint(fromStart, current);
+      if (!start) return a;
+      const end =
+        findNearestBranchPoint(fromEnd, current, { point: start, minDist: 0.45 }) ?? fromEnd;
+      if (start.distanceTo(fromStart) < 1e-4 && end.distanceTo(fromEnd) < 1e-4) return a;
+      moved = true;
+      const maxSafeSag = Math.max(0.35, Math.min(start.y, end.y) - 0.55);
+      return {
+        sx: start.x,
+        sy: start.y,
+        sz: start.z,
+        ex: end.x,
+        ey: end.y,
+        ez: end.z,
+        sag: Math.min(a.sag, maxSafeSag)
+      };
+    });
+
+    return moved ? { ...data, anchors: nextAnchors, arches: nextArches } : null;
   }
 };

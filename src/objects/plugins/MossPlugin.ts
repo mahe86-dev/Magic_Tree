@@ -7,6 +7,7 @@ import type {
   PlacementPayload,
   SceneObjectPlugin
 } from '../types';
+import { reattachSurfaceSpots } from '../treeAttachment';
 
 interface SerializedMossSpot {
   x: number;
@@ -139,5 +140,11 @@ export const MossPlugin: SceneObjectPlugin = {
   createFromData(id: string, seed: number, data: Record<string, unknown>, ctx: ObjectSceneContext) {
     const spots = Array.isArray(data.spots) ? (data.spots as SerializedMossSpot[]) : [];
     return buildMossInstance(id, seed, spots, ctx.snowUniform);
+  },
+
+  adaptDataToTree(data, _seed, change) {
+    const spots = Array.isArray(data.spots) ? (data.spots as SerializedMossSpot[]) : [];
+    const moved = reattachSurfaceSpots(spots, change);
+    return moved ? { ...data, spots: moved } : null;
   }
 };

@@ -9,6 +9,7 @@ import type {
   VolumeZoneHit
 } from '../editor/ProjectionMapper';
 import type { PerchPoint, TreeSkeleton } from '../tree/types';
+import type { TreeChange } from './treeAttachment';
 
 export type PlacementMode =
   | 'branch-stroke'
@@ -25,6 +26,7 @@ export interface PlacementPayload {
   branchArches?: BranchArchHit[];
   surfaceHits?: SurfaceHit[];
   stoneShape?: StoneShapeHit | null;
+  /** null = bewusst kein Sitzplatz getroffen, undefined = keine Angabe (Plugin darf selbst wählen) */
   perchPoint?: PerchPoint | null;
   volumeZone?: VolumeZoneHit;
 }
@@ -34,6 +36,7 @@ export interface ObjectSceneContext {
   wind: WindSystem;
   isNight: () => boolean;
   snowUniform?: SnowUniform;
+  getGroundHeight?: (x: number, z: number) => number;
 }
 
 export interface PlacedObjectInstance {
@@ -71,4 +74,13 @@ export interface SceneObjectPlugin {
     data: Record<string, unknown>,
     ctx: ObjectSceneContext
   ): PlacedObjectInstance | null;
+  /**
+   * Überträgt die gespeicherten Daten fest am Baum wachsender Objekte (Lianen, Efeu, Moos, Pilze)
+   * auf einen neu gewachsenen Baum. null = unverändert, das Objekt bleibt stehen.
+   */
+  adaptDataToTree?(
+    data: Record<string, unknown>,
+    seed: number,
+    change: TreeChange
+  ): Record<string, unknown> | null;
 }

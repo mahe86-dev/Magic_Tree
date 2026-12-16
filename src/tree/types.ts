@@ -24,6 +24,7 @@ export interface BranchNode {
 
 export interface BranchSegment {
   id: number;
+  /** ID des Segments, an dessen Ende dieses beginnt (null = wächst direkt aus dem Boden) */
   parentId: number | null;
   start: THREE.Vector3;
   end: THREE.Vector3;

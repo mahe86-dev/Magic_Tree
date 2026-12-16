@@ -7,6 +7,7 @@ import type {
   PlacementPayload,
   SceneObjectPlugin
 } from '../types';
+import { reattachSurfaceSpots } from '../treeAttachment';
 
 export interface SerializedGroundMushroomSpot {
   x: number;
@@ -401,6 +402,12 @@ function makeMushroomPlugin(
     ) {
       const spots = Array.isArray(data.spots) ? (data.spots as SerializedGroundMushroomSpot[]) : [];
       return buildGroundMushroomInstance(instId, id, variety, seed, spots, ctx.snowUniform);
+    },
+
+    adaptDataToTree(data, _seed, change) {
+      const spots = Array.isArray(data.spots) ? (data.spots as SerializedGroundMushroomSpot[]) : [];
+      const moved = reattachSurfaceSpots(spots, change);
+      return moved ? { ...data, spots: moved } : null;
     }
   };
 }

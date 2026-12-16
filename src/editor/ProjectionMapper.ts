@@ -30,9 +30,13 @@ export interface SurfaceHit {
 
 export interface VolumeZoneHit {
   center: THREE.Vector3;
+  /** Halbe Breite entlang der gemalten Bildebene (bei rotY = 0 die Welt-X-Achse) */
   radiusX: number;
   radiusY: number;
+  /** Halbe Tiefe in Blickrichtung */
   radiusZ: number;
+  /** Drehung der Zone um die Hochachse, passend zur Edit-Ansicht */
+  rotY?: number;
 }
 
 export interface StoneShapeHit {
@@ -386,6 +390,7 @@ export function mapStrokeToSurfaceHits(
 
 /**
  * Findet den nächstgelegenen Sitzpunkt (PerchPoint) am Baum für eine 2D-Markierung (Eule / Spatz).
+ * Liefert null, wenn die Markierung deutlich neben dem Baum liegt.
  */
 export function mapTapToPerchPoint(
   pt: ScreenPoint,
@@ -416,10 +421,12 @@ export function mapTapToPerchPoint(
     return best ? { perch: best, dist: bestDist } : null;
   };
 
+  const nearest = findBest(false);
+  const maxPixelDist = Math.max(64, Math.min(width, height) * 0.15);
+  if (!nearest || nearest.dist > maxPixelDist) return null;
+
   const freeResult = preferUnoccupied ? findBest(true) : null;
-  if (freeResult) return freeResult.perch;
-  const anyResult = findBest(false);
-  return anyResult ? anyResult.perch : null;
+  return freeResult ? freeResult.perch : nearest.perch;
 }
 
 /**
@@ -443,24 +450,35 @@ export function mapStrokeToVolumeZone(
       center: new THREE.Vector3(0, 4.2, 0),
       radiusX: 2.2,
       radiusY: 1.8,
-      radiusZ: 2.2
+      radiusZ: 2.2,
+      rotY: editAngleRad
     };
   }
 
-  const box = new THREE.Box3();
-  for (const p of worldPts) box.expandByPoint(p);
+  // Breite entlang der gedrehten Bildebene messen, nicht entlang der Welt-X-Achse:
+  // sonst schrumpft derselbe Strich bei seitlicher Ansicht auf einen Bruchteil zusammen.
+  const rightAxis = new THREE.Vector3(Math.cos(editAngleRad), 0, -Math.sin(editAngleRad));
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of worldPts) {
+    const u = p.dot(rightAxis);
+    minU = Math.min(minU, u);
+    maxU = Math.max(maxU, u);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
 
-  const center = new THREE.Vector3();
-  const size = new THREE.Vector3();
-  box.getCenter(center);
-  box.getSize(size);
+  // Die Bildebene verläuft durch den Ursprung -> Mitte liegt genau auf der Rechts-Achse
+  const center = rightAxis.clone().multiplyScalar((minU + maxU) * 0.5);
+  center.y = Math.max(0.9, (minY + maxY) * 0.5);
 
-  center.y = Math.max(0.9, center.y);
-  const rx = Math.max(1.1, size.x * 0.65);
-  const ry = Math.max(0.9, size.y * 0.65);
+  const rx = Math.max(1.1, (maxU - minU) * 0.65);
+  const ry = Math.max(0.9, (maxY - minY) * 0.65);
   const rz = Math.max(1.2, (rx + ry) * 0.55);
 
-  return { center, radiusX: rx, radiusY: ry, radiusZ: rz };
+  return { center, radiusX: rx, radiusY: ry, radiusZ: rz, rotY: editAngleRad };
 }
 
 /**

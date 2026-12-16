@@ -11,6 +11,7 @@ import {
   type WeatherType
 } from './core/AppState';
 import { SceneManager } from './core/SceneManager';
+import { parseSerializedScene } from './core/sceneValidation';
 import { WindSystem } from './core/WindSystem';
 import { EditOverlay } from './editor/EditOverlay';
 import {
@@ -96,7 +97,10 @@ function bootstrap(): void {
   sceneManager.setGroundHeightProvider((x, z) => groundClearing.getHeightAt(x, z));
 
   let currentTree: GeneratedTree | null = null;
+  // Skizze im Zeichen-Editor; weicht vom Baum ab, bis „Baum erzeugen“ getippt wird
   let currentSketch: TreeSketchData = createPresetSketch(state.species);
+  // Skizze, aus der der aktuell sichtbare Baum gewachsen ist
+  let treeSketch: TreeSketchData = currentSketch;
   const sketchHistory: Array<'canopy' | 'trunk'> = [];
 
   const registry = createDefaultObjectRegistry();
@@ -104,7 +108,8 @@ function bootstrap(): void {
     getSkeleton: () => currentTree?.skeleton ?? null,
     wind,
     isNight: () => skySystem.isNightLike(),
-    snowUniform
+    snowUniform,
+    getGroundHeight: (x, z) => groundClearing.getHeightAt(x, z)
   });
 
   const spawnDefaultClearingStones = (): void => {
@@ -116,21 +121,21 @@ function bootstrap(): void {
     }
   };
 
-  const persistScene = (): void => {
-    const payload: SerializedScene = {
-      version: 1,
-      species: state.species,
-      foliageStyle: state.foliageStyle,
-      treeSeed: state.treeSeed,
-      sketch: currentSketch,
-      sky: state.sky,
-      windStrength: state.windStrength,
-      soundVolume: state.soundVolume,
-      objects: objectManager.serialize(),
-      stonesManaged: true
-    };
-    state.saveToStorage(payload);
-  };
+  const serializeScene = (): SerializedScene => ({
+    version: 1,
+    species: state.species,
+    foliageStyle: state.foliageStyle,
+    treeSeed: state.treeSeed,
+    sketch: treeSketch,
+    ...(currentSketch !== treeSketch ? { draftSketch: currentSketch } : {}),
+    sky: state.sky,
+    windStrength: state.windStrength,
+    soundVolume: state.soundVolume,
+    objects: objectManager.serialize(),
+    stonesManaged: true
+  });
+
+  const persistScene = (): void => state.saveToStorage(serializeScene());
 
   const computeCategoryCount = (): number => {
     if (state.objectCategory === 'all') return objectManager.getCount();
@@ -223,10 +228,7 @@ function bootstrap(): void {
   };
 
   const rebuildTree = (species: TreeSpeciesId, sketch: TreeSketchData, seed: number): void => {
-    if (currentTree) {
-      sceneManager.scene.remove(currentTree.group);
-      currentTree.dispose();
-    }
+    const previousTree = currentTree;
     currentTree = generateTreeFromSketch(
       species,
       sketch,
@@ -235,11 +237,16 @@ function bootstrap(): void {
       snowUniform,
       state.foliageStyle
     );
+    if (previousTree) {
+      sceneManager.scene.remove(previousTree.group);
+      previousTree.dispose();
+    }
+    treeSketch = sketch;
     sceneManager.scene.add(currentTree.group);
 
     currentTree.setFoliageXRay(state.mode === 'edit' && state.editTab === 'objects');
     editOverlay.setSkeleton(currentTree.skeleton);
-    objectManager.notifyTreeChanged(currentTree.skeleton);
+    objectManager.notifyTreeChanged(currentTree.skeleton, previousTree?.skeleton ?? null);
   };
 
   const syncEditCameraAndVisuals = (): void => {
@@ -542,7 +549,8 @@ function bootstrap(): void {
     onSelectFoliageStyle(style) {
       if (style === state.foliageStyle) return;
       state.setFoliageStyle(style);
-      rebuildTree(state.species, currentSketch, state.treeSeed);
+      // Nur das Laub wechseln: eine noch nicht erzeugte Skizze darf den Baum nicht verändern
+      rebuildTree(state.species, treeSketch, state.treeSeed);
       persistScene();
       hud.showToast(
         style === 'realistic'
@@ -808,19 +816,7 @@ function bootstrap(): void {
     },
 
     onExportJson() {
-      const data: SerializedScene = {
-        version: 1,
-        species: state.species,
-        foliageStyle: state.foliageStyle,
-        treeSeed: state.treeSeed,
-        sketch: currentSketch,
-        sky: state.sky,
-        windStrength: state.windStrength,
-        soundVolume: state.soundVolume,
-        objects: objectManager.serialize(),
-        stonesManaged: true
-      };
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(serializeScene(), null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -831,43 +827,43 @@ function bootstrap(): void {
     },
 
     onImportJson(jsonText: string) {
+      // Erst prüfen, dann laden: eine ungültige Datei lässt die aktuelle Szene unberührt
+      let scene: SerializedScene | null = null;
       try {
-        const parsed = JSON.parse(jsonText) as SerializedScene;
-        if (!parsed || parsed.version !== 1) throw new Error('Ungültiges Format');
-        loadSerializedScene(parsed);
-        persistScene();
-        hud.showToast('📂 Szene erfolgreich geladen!');
+        scene = parseSerializedScene(JSON.parse(jsonText));
       } catch {
-        hud.showToast('Datei konnte nicht geladen werden');
+        // Kein gültiges JSON
       }
+      if (!scene) {
+        hud.showToast('Datei konnte nicht geladen werden — deine Szene bleibt unverändert');
+        return;
+      }
+      loadSerializedScene(scene);
+      persistScene();
+      hud.showToast('📂 Szene erfolgreich geladen!');
     }
   });
 
   const loadSerializedScene = (saved: SerializedScene): void => {
-    state.species = saved.species ?? 'oak';
-    state.foliageStyle = saved.foliageStyle === 'abstract' ? 'abstract' : 'realistic';
-    state.treeSeed = saved.treeSeed ?? 1337;
-    state.windStrength = saved.windStrength ?? 0.7;
+    state.species = saved.species;
+    state.foliageStyle = saved.foliageStyle ?? 'realistic';
+    state.treeSeed = saved.treeSeed;
+    state.windStrength = saved.windStrength;
     wind.setStrength(state.windStrength);
-    state.soundVolume = typeof saved.soundVolume === 'number' ? saved.soundVolume : 0.15;
+    state.soundVolume = saved.soundVolume ?? 0.15;
     if (state.soundVolume > 0.04) lastNonZeroVolume = state.soundVolume;
     audioEngine.setVolume(state.soundVolume);
-    state.sky = {
-      ...state.sky,
-      ...(saved.sky ?? {}),
-      clouds: saved.sky?.clouds ?? [],
-      stormClouds: saved.sky?.stormClouds ?? [],
-      mist: saved.sky?.mist ?? [],
-      rainbows: saved.sky?.rainbows ?? [],
-      auroras: saved.sky?.auroras ?? [],
-      weather: saved.sky?.weather ?? 'none'
-    };
-    currentSketch = saved.sketch ?? createPresetSketch(state.species);
+    state.sky = saved.sky;
 
-    editOverlay.setSketch(currentSketch);
     applySkyAndClouds(true, true, true, true, true);
-    rebuildTree(state.species, currentSketch, state.treeSeed);
-    objectManager.loadSerialized(saved.objects ?? []);
+    // Alte Objekte zuerst entfernen, damit sie nicht noch an den neuen Baum angepasst werden
+    objectManager.clear();
+    const savedTreeSketch = saved.sketch ?? createPresetSketch(state.species);
+    rebuildTree(state.species, savedTreeSketch, state.treeSeed);
+    currentSketch = saved.draftSketch ?? savedTreeSketch;
+    sketchHistory.length = 0;
+    editOverlay.setSketch(currentSketch);
+    objectManager.loadSerialized(saved.objects);
     // Abwärtskompatibilität: ältere gespeicherte Szenen erhalten einmalig die harmonischen Default-Steine
     if (!saved.stonesManaged && objectManager.getCountByCategory('stones') === 0) {
       spawnDefaultClearingStones();
@@ -880,23 +876,27 @@ function bootstrap(): void {
     state.emit();
   };
 
-  const saved = state.loadFromStorage();
-  if (saved) {
-    loadSerializedScene(saved);
-  } else {
+  const startFreshScene = (): void => {
+    wind.setStrength(state.windStrength);
     state.sky.clouds = createDefaultClouds();
-    state.sky.stormClouds = [];
-    state.sky.mist = [];
-    state.sky.rainbows = [];
-    state.sky.auroras = [];
-    state.sky.weather = 'none';
     applySkyAndClouds(true, true, true, true, true);
-    currentSketch = createPresetSketch('oak');
+    currentSketch = createPresetSketch(state.species);
     editOverlay.setSketch(currentSketch);
-    rebuildTree('oak', currentSketch, state.treeSeed);
+    rebuildTree(state.species, currentSketch, state.treeSeed);
     spawnDefaultClearingStones();
     spawnEnchantedStarterObjects(currentTree, objectManager, groundClearing);
     syncObjectMeta();
+  };
+
+  const stored = state.loadFromStorage();
+  if (stored.scene) {
+    loadSerializedScene(stored.scene);
+  } else {
+    if (stored.unreadable) {
+      state.backupUnreadableScene();
+      hud.showToast('Gespeicherte Szene war nicht lesbar — neue Startszene geladen');
+    }
+    startFreshScene();
   }
 
   state.subscribe((snap) => {

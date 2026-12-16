@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TreeSkeleton } from '../../tree/types';
+import type { PerchPoint, TreeSkeleton } from '../../tree/types';
 import { createRng, randRange } from '../../utils/rng';
 import type {
   ObjectSceneContext,
@@ -189,10 +189,13 @@ function buildOwlInstance(
   let targetHeadPitch = 0;
   const breathPhase = rng() * Math.PI * 2;
 
-  const snapToNearestPerch = (skeleton: TreeSkeleton) => {
-    let best = skeleton.perchPoints[0];
+  // Nächstgelegenen freien Ast belegen, damit kein anderes Tier in der Eule landet
+  const claimNearestPerch = (skeleton: TreeSkeleton | null) => {
+    if (!skeleton || skeleton.perchPoints.length === 0) return;
+    const free = skeleton.perchPoints.filter((p) => p.occupiedBy === null || p.occupiedBy === id);
+    let best: PerchPoint | null = null;
     let bestD = Infinity;
-    for (const p of skeleton.perchPoints) {
+    for (const p of free.length > 0 ? free : skeleton.perchPoints) {
       const d = p.position.distanceToSquared(root.position);
       if (d < bestD) {
         bestD = d;
@@ -200,12 +203,15 @@ function buildOwlInstance(
       }
     }
     if (best) {
+      best.occupiedBy = id;
       root.position.copy(best.position);
       owlData.x = best.position.x;
       owlData.y = best.position.y;
       owlData.z = best.position.z;
     }
   };
+
+  claimNearestPerch(ctx.getSkeleton());
 
   return {
     id,
@@ -267,7 +273,7 @@ function buildOwlInstance(
       headGroup.rotation.x = THREE.MathUtils.lerp(headGroup.rotation.x, targetHeadPitch, k);
     },
     onTreeChanged(skeleton: TreeSkeleton) {
-      snapToNearestPerch(skeleton);
+      claimNearestPerch(skeleton);
     },
     dispose() {
       const skel = ctx.getSkeleton();
@@ -293,7 +299,6 @@ export const OwlPlugin: SceneObjectPlugin = {
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {
     const perch = payload.perchPoint;
     if (!perch) return null;
-    perch.occupiedBy = id;
 
     // Eule schaut freundlich leicht nach außen vom Baum weg
     const facingY = Math.atan2(perch.position.x, perch.position.z + 2.5);

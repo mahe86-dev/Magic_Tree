@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SerializedPlacedObject } from '../core/AppState';
 import { projectWorldToScreen, type ScreenPoint } from '../editor/ProjectionMapper';
 import type { TreeSkeleton } from '../tree/types';
+import type { TreeChange } from './treeAttachment';
 import type {
   ObjectCategory,
   ObjectSceneContext,
@@ -60,7 +61,7 @@ export class SceneObjectManager {
   ): PlacedObjectInstance | null {
     const plugin = this.registry.get(pluginId);
     if (!plugin) return null;
-    const id = `obj-${pluginId}-${this.nextId++}`;
+    const id = this.createUniqueId(pluginId);
     const inst = plugin.createFromPlacement(id, seed, payload, this.ctx);
     if (!inst) return null;
     this.instances.push(inst);
@@ -71,16 +72,29 @@ export class SceneObjectManager {
   public removeById(id: string): boolean {
     const idx = this.instances.findIndex((i) => i.id === id);
     if (idx === -1) return false;
-    const [removed] = this.instances.splice(idx, 1);
-    this.group.remove(removed.object3D);
-    removed.dispose();
+    this.removeAt(idx);
     return true;
   }
 
   public removeLast(): boolean {
-    const last = this.instances[this.instances.length - 1];
-    if (!last) return false;
-    return this.removeById(last.id);
+    if (this.instances.length === 0) return false;
+    this.removeAt(this.instances.length - 1);
+    return true;
+  }
+
+  private removeAt(index: number): void {
+    const [removed] = this.instances.splice(index, 1);
+    this.group.remove(removed.object3D);
+    removed.dispose();
+  }
+
+  /** IDs müssen auch gegenüber geladenen Objekten eindeutig sein, sonst trifft Undo/Entfernen das falsche. */
+  private createUniqueId(pluginId: string): string {
+    let id: string;
+    do {
+      id = `obj-${pluginId}-${this.nextId++}`;
+    } while (this.instances.some((inst) => inst.id === id));
+    return id;
   }
 
   /**
@@ -113,10 +127,27 @@ export class SceneObjectManager {
     return count;
   }
 
-  public notifyTreeChanged(skeleton: TreeSkeleton): void {
-    for (const inst of this.instances) {
-      inst.onTreeChanged?.(skeleton);
-    }
+  /**
+   * Meldet allen Objekten einen neu gewachsenen Baum: Tiere suchen sich einen neuen Sitzplatz,
+   * fest angewachsene Pflanzen & Pilze werden auf die neue Rinde übertragen.
+   */
+  public notifyTreeChanged(current: TreeSkeleton, previous: TreeSkeleton | null = null): void {
+    const change: TreeChange = { previous, current, getGroundHeight: this.ctx.getGroundHeight };
+    this.instances = this.instances.map((inst) => {
+      const plugin = this.registry.get(inst.pluginId);
+      const data = plugin?.adaptDataToTree?.(inst.data, inst.seed, change);
+      if (plugin && data) {
+        const rebuilt = plugin.createFromData(inst.id, inst.seed, data, this.ctx);
+        if (rebuilt) {
+          this.group.remove(inst.object3D);
+          inst.dispose();
+          this.group.add(rebuilt.object3D);
+          return rebuilt;
+        }
+      }
+      inst.onTreeChanged?.(current);
+      return inst;
+    });
   }
 
   public update(dt: number, elapsed: number): void {
@@ -184,13 +215,33 @@ export class SceneObjectManager {
 
   public loadSerialized(items: SerializedPlacedObject[]): void {
     this.clear();
+    const skeleton = this.ctx.getSkeleton();
     for (const item of items) {
       const plugin = this.registry.get(item.pluginId);
       if (!plugin) continue;
-      const inst = plugin.createFromData(item.id, item.seed, item.data, this.ctx);
-      if (inst) {
+      // Ältere Speicherstände können doppelte IDs enthalten
+      const isFreeId = Boolean(item.id) && !this.instances.some((inst) => inst.id === item.id);
+      const id = isFreeId ? item.id : this.createUniqueId(item.pluginId);
+      try {
+        // Früher konnten Lianen & Baumpilze frei schwebend gespeichert werden -> zurück an den Baum holen
+        const adapted = skeleton
+          ? plugin.adaptDataToTree?.(item.data, item.seed, {
+              previous: skeleton,
+              current: skeleton,
+              getGroundHeight: this.ctx.getGroundHeight
+            })
+          : null;
+        const inst = plugin.createFromData(id, item.seed, adapted ?? item.data, this.ctx);
+        if (!inst) continue;
+        const { x, y, z } = inst.anchorPosition;
+        if (!Number.isFinite(x + y + z)) {
+          inst.dispose();
+          continue;
+        }
         this.instances.push(inst);
         this.group.add(inst.object3D);
+      } catch {
+        // Ein einzelnes beschädigtes Objekt darf nicht die ganze Szene unladbar machen
       }
     }
   }

@@ -84,6 +84,26 @@ const CATEGORY_OPTIONS: Array<{
   { id: 'magic', label: '💫 Magie', clearLabel: 'Magie leeren' }
 ];
 
+/** Werte, die ein Regler laufend ändert. Sie werden in die bestehende Oberfläche eingetragen statt sie neu aufzubauen. */
+type LiveKey = 'windStrength' | 'soundVolume' | 'editAngleDeg';
+
+/**
+ * Fingerabdruck von allem, was Aufbau und Beschriftung des HUD bestimmt. Bleibt er gleich, muss nichts
+ * neu aufgebaut werden. Ein Neuaufbau würde den Regler ersetzen, der gerade gezogen wird.
+ */
+export function getHudLayoutKey(state: AppStateSnapshot): string {
+  const { sky, objectCount, activeCategoryCount, treeSeed, ...rest } = state;
+  const live: Record<LiveKey, null> = { windStrength: null, soundVolume: null, editAngleDeg: null };
+  return JSON.stringify([
+    { ...rest, ...live },
+    sky.body,
+    sky.mood,
+    sky.weather,
+    objectCount > 0,
+    activeCategoryCount > 0
+  ]);
+}
+
 /**
  * Steuert das gesamte Desktop- & Touch-optimierte HUD.
  * Unterstützt kategorisierte Baukasten-Gruppen, kontextbezogenes Leeren sowie
@@ -101,6 +121,12 @@ export class HudController {
   // 3D-Ansicht: auf schmalen Mobilbildschirmen standardmäßig eingeklappt für maximale Sicht!
   private viewMenuExpanded = typeof window !== 'undefined' ? window.innerWidth >= 820 : true;
   private lastState: AppStateSnapshot | null = null;
+
+  private renderedKey = '';
+  /** Tragen Regler-Werte in die aktuell sichtbaren Elemente ein */
+  private liveUpdaters: Array<(state: AppStateSnapshot) => void> = [];
+  /** Scroll-Positionen der Werkzeugleisten, damit sie beim Neuaufbau nicht an den Anfang springen */
+  private readonly scrollPositions = new Map<string, number>();
 
   constructor(
     private readonly root: HTMLElement,
@@ -158,9 +184,14 @@ export class HudController {
         resolve(result);
       };
 
+      // Enter löst von selbst den fokussierten Knopf aus. Ein eigener Enter-Handler würde auch
+      // dann bestätigen, wenn der Fokus auf „Abbrechen“ liegt.
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape') cleanup(false);
-        if (e.key === 'Enter') cleanup(true);
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          (document.activeElement === okBtn ? cancelBtn : okBtn).focus();
+        }
       };
 
       const cancelBtn = this.createBtn('Abbrechen', '', () => cleanup(false));
@@ -183,13 +214,105 @@ export class HudController {
 
   public render(state: AppStateSnapshot): void {
     this.lastState = state;
-    this.root.innerHTML = '';
+    const key = [
+      getHudLayoutKey(state),
+      window.innerWidth < 820,
+      this.viewMenuExpanded,
+      this.dockCollapsed,
+      this.isDockMoved()
+    ].join('|');
 
-    if (state.mode === 'view') {
-      this.renderViewMode(state);
-    } else {
-      this.renderEditMode(state);
+    if (key !== this.renderedKey) {
+      this.renderedKey = key;
+      this.liveUpdaters = [];
+      this.saveScrollPositions();
+      this.root.innerHTML = '';
+
+      if (state.mode === 'view') {
+        this.renderViewMode(state);
+      } else {
+        this.renderEditMode(state);
+      }
+      this.restoreScrollPositions();
     }
+
+    for (const update of this.liveUpdaters) update(state);
+  }
+
+  private saveScrollPositions(): void {
+    for (const el of this.root.querySelectorAll<HTMLElement>('[data-scroll-key]')) {
+      this.scrollPositions.set(el.dataset.scrollKey!, el.scrollLeft);
+    }
+  }
+
+  private restoreScrollPositions(): void {
+    for (const el of this.root.querySelectorAll<HTMLElement>('[data-scroll-key]')) {
+      el.scrollLeft = this.scrollPositions.get(el.dataset.scrollKey!) ?? 0;
+    }
+  }
+
+  /** Baut eine horizontal scrollbare Leiste, deren Position einen Neuaufbau übersteht. */
+  private createScrollRow(className: string, scrollKey: string): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = className;
+    row.dataset.scrollKey = scrollKey;
+    return row;
+  }
+
+  private createSlider(
+    key: LiveKey,
+    range: { min: number; max: number; step: number },
+    label: string,
+    onInput: (value: number) => void
+  ): HTMLInputElement {
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = String(range.min);
+    slider.max = String(range.max);
+    slider.step = String(range.step);
+    slider.setAttribute('aria-label', label);
+    slider.addEventListener('input', () => onInput(Number(slider.value)));
+    this.liveUpdaters.push((state) => {
+      const value = String(state[key]);
+      if (slider.value !== value) slider.value = value;
+    });
+    return slider;
+  }
+
+  private createWindSlider(): HTMLInputElement {
+    return this.createSlider('windStrength', { min: 0, max: 1.4, step: 0.05 }, 'Windstärke', (v) =>
+      this.actions.onSetWindStrength(v)
+    );
+  }
+
+  private createVolumeSlider(): HTMLInputElement {
+    return this.createSlider('soundVolume', { min: 0, max: 1, step: 0.05 }, 'Lautstärke', (v) =>
+      this.actions.onSetSoundVolume(v)
+    );
+  }
+
+  /** Ton-Knopf, dessen Symbol der Lautstärke folgt. `levels` = [stumm, leise, laut] */
+  private createMuteBtn(className: string, levels: [string, string, string]): HTMLButtonElement {
+    const btn = this.createBtn('', '', () => this.actions.onToggleMute());
+    btn.className = className;
+    this.liveUpdaters.push(({ soundVolume }) => {
+      const muted = soundVolume <= 0.005;
+      btn.textContent = muted ? levels[0] : soundVolume < 0.45 ? levels[1] : levels[2];
+      btn.title = muted ? 'Ton aktivieren' : 'Ton stummschalten';
+      btn.setAttribute('aria-label', btn.title);
+    });
+    return btn;
+  }
+
+  /** Dreht relativ zum aktuellen Winkel, auch wenn der Regler seit dem letzten Aufbau bewegt wurde. */
+  private createRotateBtn(text: string, deltaDeg: number): HTMLButtonElement {
+    return this.createBtn(text, '', () =>
+      this.actions.onSetEditAngle((this.lastState?.editAngleDeg ?? 0) + deltaDeg)
+    );
+  }
+
+  private isDockMoved(): boolean {
+    return Math.abs(this.dockOffsetX) > 4 || Math.abs(this.dockOffsetY) > 4;
   }
 
   private renderViewMode(state: AppStateSnapshot): void {
@@ -219,45 +342,19 @@ export class HudController {
       windWrap.className = 'wind-inline';
       windWrap.title = 'Windstärke anpassen';
       windWrap.innerHTML = `<span>🍃</span>`;
-      const windSlider = document.createElement('input');
-      windSlider.type = 'range';
-      windSlider.min = '0';
-      windSlider.max = '1.4';
-      windSlider.step = '0.05';
-      windSlider.value = String(state.windStrength);
-      windSlider.setAttribute('aria-label', 'Windstärke');
-      windSlider.addEventListener('input', () => {
-        this.actions.onSetWindStrength(Number(windSlider.value));
-      });
-      windWrap.appendChild(windSlider);
+      windWrap.appendChild(this.createWindSlider());
       actionsPanel.appendChild(windWrap);
 
       const soundWrap = document.createElement('div');
       soundWrap.className = 'wind-inline sound-inline';
-      soundWrap.title =
-        state.soundVolume <= 0.005
-          ? 'Ton ist deaktiviert (Schieberegler oder Symbol zum Aktivieren)'
-          : `Lautstärke: ${Math.round(state.soundVolume * 100)} %`;
-      const muteBtn = document.createElement('button');
-      muteBtn.type = 'button';
-      muteBtn.className = 'sound-icon-btn';
-      muteBtn.textContent = state.soundVolume <= 0.005 ? '🔇' : state.soundVolume < 0.45 ? '🔉' : '🔊';
-      muteBtn.title = state.soundVolume <= 0.005 ? 'Ton aktivieren' : 'Ton stummschalten';
-      muteBtn.setAttribute('aria-label', muteBtn.title);
-      muteBtn.addEventListener('click', () => this.actions.onToggleMute());
-      soundWrap.appendChild(muteBtn);
-
-      const soundSlider = document.createElement('input');
-      soundSlider.type = 'range';
-      soundSlider.min = '0';
-      soundSlider.max = '1';
-      soundSlider.step = '0.05';
-      soundSlider.value = String(state.soundVolume);
-      soundSlider.setAttribute('aria-label', 'Lautstärke');
-      soundSlider.addEventListener('input', () => {
-        this.actions.onSetSoundVolume(Number(soundSlider.value));
+      this.liveUpdaters.push(({ soundVolume }) => {
+        soundWrap.title =
+          soundVolume <= 0.005
+            ? 'Ton ist deaktiviert (Schieberegler oder Symbol zum Aktivieren)'
+            : `Lautstärke: ${Math.round(soundVolume * 100)} %`;
       });
-      soundWrap.appendChild(soundSlider);
+      soundWrap.appendChild(this.createMuteBtn('sound-icon-btn', ['🔇', '🔉', '🔊']));
+      soundWrap.appendChild(this.createVolumeSlider());
       actionsPanel.appendChild(soundWrap);
 
       const currentMood = MOOD_OPTIONS.find((m) => m.id === state.sky.mood) ?? MOOD_OPTIONS[0];
@@ -304,14 +401,7 @@ export class HudController {
           `Tageszeit wechseln (aktuell: ${currentMood.label})`
         )
       );
-      compactBar.appendChild(
-        this.createBtn(
-          state.soundVolume <= 0.005 ? '🔇' : '🔊',
-          'icon-only',
-          () => this.actions.onToggleMute(),
-          state.soundVolume <= 0.005 ? 'Ton aktivieren' : 'Ton stummschalten'
-        )
-      );
+      compactBar.appendChild(this.createMuteBtn('btn icon-only', ['🔇', '🔊', '🔊']));
       compactBar.appendChild(
         this.createBtn(
           this.viewMenuExpanded ? '✕' : '⚙️',
@@ -333,46 +423,13 @@ export class HudController {
         const windWrap = document.createElement('label');
         windWrap.className = 'wind-inline';
         windWrap.innerHTML = `<span>🍃 Wind</span>`;
-        const windSlider = document.createElement('input');
-        windSlider.type = 'range';
-        windSlider.min = '0';
-        windSlider.max = '1.4';
-        windSlider.step = '0.05';
-        windSlider.value = String(state.windStrength);
-        windSlider.setAttribute('aria-label', 'Windstärke');
-        windSlider.addEventListener('input', () => {
-          this.actions.onSetWindStrength(Number(windSlider.value));
-        });
-        windWrap.appendChild(windSlider);
+        windWrap.appendChild(this.createWindSlider());
         dropdown.appendChild(windWrap);
 
         const soundWrap = document.createElement('div');
         soundWrap.className = 'wind-inline sound-inline';
-        const muteBtn = document.createElement('button');
-        muteBtn.type = 'button';
-        muteBtn.className = 'sound-icon-btn';
-        muteBtn.textContent =
-          state.soundVolume <= 0.005
-            ? '🔇 Ton'
-            : state.soundVolume < 0.45
-              ? '🔉 Ton'
-              : '🔊 Ton';
-        muteBtn.title = state.soundVolume <= 0.005 ? 'Ton aktivieren' : 'Ton stummschalten';
-        muteBtn.setAttribute('aria-label', muteBtn.title);
-        muteBtn.addEventListener('click', () => this.actions.onToggleMute());
-        soundWrap.appendChild(muteBtn);
-
-        const soundSlider = document.createElement('input');
-        soundSlider.type = 'range';
-        soundSlider.min = '0';
-        soundSlider.max = '1';
-        soundSlider.step = '0.05';
-        soundSlider.value = String(state.soundVolume);
-        soundSlider.setAttribute('aria-label', 'Lautstärke');
-        soundSlider.addEventListener('input', () => {
-          this.actions.onSetSoundVolume(Number(soundSlider.value));
-        });
-        soundWrap.appendChild(soundSlider);
+        soundWrap.appendChild(this.createMuteBtn('sound-icon-btn', ['🔇 Ton', '🔉 Ton', '🔊 Ton']));
+        soundWrap.appendChild(this.createVolumeSlider());
         dropdown.appendChild(soundWrap);
 
         const grid = document.createElement('div');
@@ -422,8 +479,7 @@ export class HudController {
     const topBar = document.createElement('div');
     topBar.className = 'hud-top-bar edit-top-bar';
 
-    const tabs = document.createElement('div');
-    tabs.className = 'glass-panel edit-tabs';
+    const tabs = this.createScrollRow('glass-panel edit-tabs', 'edit-tabs');
     const tabDefs: Array<{ id: EditTab; label: string }> = [
       { id: 'tree', label: '🌳 Baum' },
       { id: 'objects', label: '✨ Baukasten' },
@@ -494,7 +550,7 @@ export class HudController {
     const btns = document.createElement('div');
     btns.className = 'dock-header-btns';
 
-    if (Math.abs(this.dockOffsetX) > 4 || Math.abs(this.dockOffsetY) > 4) {
+    if (this.isDockMoved()) {
       const resetPosBtn = document.createElement('button');
       resetPosBtn.type = 'button';
       resetPosBtn.className = 'dock-mini-btn';
@@ -577,8 +633,7 @@ export class HudController {
   }
 
   private populateTreeDock(dock: HTMLElement, state: AppStateSnapshot): void {
-    const speciesRow = document.createElement('div');
-    speciesRow.className = 'dock-scroll-row';
+    const speciesRow = this.createScrollRow('dock-scroll-row', 'species');
     for (const sp of SPECIES_LIST) {
       speciesRow.appendChild(
         this.createBtn(
@@ -658,8 +713,7 @@ export class HudController {
 
   private populateObjectsDock(dock: HTMLElement, state: AppStateSnapshot): void {
     // Zeile 1: Kategorie-Gruppierung (Alle, Tiere, Pilze, Pflanzen, Magie)
-    const catRow = document.createElement('div');
-    catRow.className = 'category-tabs';
+    const catRow = this.createScrollRow('category-tabs', 'object-categories');
     for (const cat of CATEGORY_OPTIONS) {
       const pill = document.createElement('button');
       pill.type = 'button';
@@ -671,8 +725,7 @@ export class HudController {
     dock.appendChild(catRow);
 
     // Zeile 2: Gefilterte Baukasten-Elemente + Entfernen-Werkzeug
-    const toolsRow = document.createElement('div');
-    toolsRow.className = 'dock-scroll-row';
+    const toolsRow = this.createScrollRow('dock-scroll-row', `object-tools-${state.objectCategory}`);
     const plugins =
       state.objectCategory === 'all'
         ? this.registry.getAll()
@@ -704,30 +757,24 @@ export class HudController {
 
     const rotateGroup = document.createElement('div');
     rotateGroup.className = 'dock-group';
-    rotateGroup.appendChild(
-      this.createBtn('↺ -90°', '', () => this.actions.onSetEditAngle(state.editAngleDeg - 90))
+    rotateGroup.appendChild(this.createRotateBtn('↺ -90°', -90));
+    const angleSlider = this.createSlider(
+      'editAngleDeg',
+      { min: 0, max: 355, step: 5 },
+      '2D-Ansicht drehen',
+      (v) => this.actions.onSetEditAngle(v)
     );
-    const angleSlider = document.createElement('input');
-    angleSlider.type = 'range';
     angleSlider.className = 'angle-slider';
-    angleSlider.min = '0';
-    angleSlider.max = '355';
-    angleSlider.step = '5';
-    angleSlider.value = String(Math.round(state.editAngleDeg));
-    angleSlider.setAttribute('aria-label', '2D-Ansicht drehen');
-    angleSlider.addEventListener('input', () => {
-      this.actions.onSetEditAngle(Number(angleSlider.value));
-    });
     rotateGroup.appendChild(angleSlider);
 
     const angleLabel = document.createElement('span');
     angleLabel.className = 'angle-badge';
-    angleLabel.textContent = `${Math.round(state.editAngleDeg)}°`;
+    this.liveUpdaters.push(({ editAngleDeg }) => {
+      angleLabel.textContent = `${Math.round(editAngleDeg)}°`;
+    });
     rotateGroup.appendChild(angleLabel);
 
-    rotateGroup.appendChild(
-      this.createBtn('+90° ↻', '', () => this.actions.onSetEditAngle(state.editAngleDeg + 90))
-    );
+    rotateGroup.appendChild(this.createRotateBtn('+90° ↻', 90));
     controlsRow.appendChild(rotateGroup);
 
     const utilGroup = document.createElement('div');
@@ -752,8 +799,7 @@ export class HudController {
 
   private populateSkyDock(dock: HTMLElement, state: AppStateSnapshot): void {
     // Zeile 1: Klare 5 Himmel-Kategorien (analog zum Baukasten)
-    const catRow = document.createElement('div');
-    catRow.className = 'category-tabs';
+    const catRow = this.createScrollRow('category-tabs', 'sky-categories');
     for (const cat of SKY_CATEGORY_OPTIONS) {
       const pill = document.createElement('button');
       pill.type = 'button';
@@ -768,8 +814,7 @@ export class HudController {
     const contentRow = document.createElement('div');
     contentRow.className = 'dock-controls-row';
 
-    const mainGroup = document.createElement('div');
-    mainGroup.className = 'dock-scroll-row';
+    const mainGroup = this.createScrollRow('dock-scroll-row', `sky-tools-${state.skyCategory}`);
 
     if (state.skyCategory === 'celestial') {
       mainGroup.appendChild(
@@ -889,19 +934,14 @@ export class HudController {
 
     const rot = document.createElement('div');
     rot.className = 'dock-group';
-    rot.appendChild(
-      this.createBtn('↺ -90°', '', () => this.actions.onSetEditAngle(state.editAngleDeg - 90))
-    );
-    rot.appendChild(
-      this.createBtn('+90° ↻', '', () => this.actions.onSetEditAngle(state.editAngleDeg + 90))
-    );
+    rot.appendChild(this.createRotateBtn('↺ -90°', -90));
+    rot.appendChild(this.createRotateBtn('+90° ↻', 90));
     contentRow.appendChild(rot);
     dock.appendChild(contentRow);
 
     // Extra Farbpaletten-Zeile bei Effekte -> Nordlicht
     if (state.skyCategory === 'effects' && state.skyTool === 'aurora') {
-      const palRow = document.createElement('div');
-      palRow.className = 'dock-scroll-row';
+      const palRow = this.createScrollRow('dock-scroll-row', 'aurora-palettes');
       for (const pal of AURORA_PALETTE_LIST) {
         palRow.appendChild(
           this.createBtn(

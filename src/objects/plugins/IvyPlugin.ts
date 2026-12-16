@@ -10,6 +10,7 @@ import type {
   PlacementPayload,
   SceneObjectPlugin
 } from '../types';
+import { findClosestSkeletonSegment, reattachSurfaceSpot, type TreeChange } from '../treeAttachment';
 
 interface SerializedIvyNode {
   x: number;
@@ -125,44 +126,6 @@ function createIvyLeafTexture(): THREE.CanvasTexture | null {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-/** Findet das nächstgelegene Ast-/Stammsegment zu einem 3D-Punkt (samt Projektionsfaktor t und Distanz). */
-function findClosestSkeletonSegment(
-  point: THREE.Vector3,
-  skeleton: TreeSkeleton
-): { seg: BranchSegment; t: number; closestOnAxis: THREE.Vector3; radius: number; distToSurface: number } | null {
-  let best: {
-    seg: BranchSegment;
-    t: number;
-    closestOnAxis: THREE.Vector3;
-    radius: number;
-    distToSurface: number;
-  } | null = null;
-  const ab = new THREE.Vector3();
-  const ap = new THREE.Vector3();
-  const proj = new THREE.Vector3();
-
-  for (const seg of skeleton.segments) {
-    ab.subVectors(seg.end, seg.start);
-    const lenSq = ab.lengthSq();
-    if (lenSq < 1e-5) continue;
-    ap.subVectors(point, seg.start);
-    const t = THREE.MathUtils.clamp(ap.dot(ab) / lenSq, 0, 1);
-    proj.copy(seg.start).addScaledVector(ab, t);
-    const radius = THREE.MathUtils.lerp(seg.radiusStart, seg.radiusEnd, t);
-    const dist = Math.abs(point.distanceTo(proj) - radius);
-    if (!best || dist < best.distToSurface) {
-      best = {
-        seg,
-        t,
-        closestOnAxis: proj.clone(),
-        radius,
-        distToSurface: dist
-      };
-    }
-  }
-  return best;
 }
 
 /**
@@ -457,6 +420,52 @@ function buildVinesFromPlacement(
   return vines;
 }
 
+/**
+ * Überträgt eine Ranke auf einen neu gewachsenen Baum. Solange die Rinde darunter noch da ist
+ * (meist der Stamm), bleibt die Ranke liegen. Ab der Stelle, an der ihr Ast fehlt, klettert sie
+ * auf dem neuen Baum weiter, statt quer durch die Luft zum nächsten Ast zu springen.
+ */
+function adaptVineToTree(
+  vine: SerializedIvyVine,
+  change: TreeChange,
+  rng: () => number
+): SerializedIvyVine | null {
+  const nodeDist = (a: SerializedIvyNode, b: SerializedIvyNode): number =>
+    Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+  const nodes: SerializedIvyNode[] = [];
+  let moved = false;
+  for (let i = 0; i < vine.nodes.length; i++) {
+    const old = vine.nodes[i];
+    const next = reattachSurfaceSpot(old, change) ?? old;
+    const stepOld = i > 0 ? nodeDist(old, vine.nodes[i - 1]) : 0;
+    const stepNew = i > 0 ? nodeDist(next, nodes[i - 1]) : 0;
+
+    if (i > 0 && stepNew > stepOld * 1.6 + 0.12) {
+      let remaining = 0;
+      for (let k = i; k < vine.nodes.length; k++) {
+        remaining += nodeDist(vine.nodes[k], vine.nodes[k - 1]);
+      }
+      const last = nodes[i - 1];
+      const regrown = growSpiralTreeVine(
+        {
+          position: new THREE.Vector3(last.x, last.y, last.z),
+          normal: new THREE.Vector3(last.nx, last.ny, last.nz)
+        },
+        change.current,
+        remaining,
+        rng() > 0.5 ? 1 : -1,
+        rng
+      );
+      return { ...vine, nodes: [...nodes, ...regrown.slice(1)] };
+    }
+
+    if (nodeDist(next, old) > 1e-4) moved = true;
+    nodes.push(next);
+  }
+  return moved ? { ...vine, nodes } : null;
+}
+
 function buildIvyInstance(
   id: string,
   seed: number,
@@ -732,5 +741,13 @@ export const IvyPlugin: SceneObjectPlugin = {
   ) {
     const vines = Array.isArray(data.vines) ? (data.vines as SerializedIvyVine[]) : [];
     return buildIvyInstance(id, seed, vines, ctx.wind, ctx.snowUniform);
+  },
+
+  adaptDataToTree(data, seed, change) {
+    const vines = Array.isArray(data.vines) ? (data.vines as SerializedIvyVine[]) : [];
+    const rng = createRng(seed + 17);
+    const adapted = vines.map((vine) => adaptVineToTree(vine, change, rng));
+    if (adapted.every((vine) => vine === null)) return null;
+    return { ...data, vines: vines.map((vine, i) => adapted[i] ?? vine) };
   }
 };

@@ -4,6 +4,9 @@ import { WindSystem } from '../src/core/WindSystem';
 import { SceneObjectManager } from '../src/objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from '../src/objects/plugins';
 import type { SceneObjectPlugin } from '../src/objects/types';
+import { createPresetSketch } from '../src/tree/species';
+import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
+import type { TreeSkeleton } from '../src/tree/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
   it('enthält alle 26 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
@@ -242,5 +245,99 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
     manager.loadSerialized(serialized);
     expect(manager.getCount()).toBe(1);
     manager.clear();
+  });
+
+  it('macht nach dem Neuladen wirklich das zuletzt gesetzte Objekt rückgängig', () => {
+    const create = () =>
+      new SceneObjectManager(new THREE.Scene(), createDefaultObjectRegistry(), {
+        getSkeleton: () => null,
+        wind: new WindSystem(),
+        isNight: () => false
+      });
+    const spawnAt = (m: SceneObjectManager, x: number) =>
+      m.spawnFromPlacement('mushroom', {
+        surfaceHits: [{ position: new THREE.Vector3(x, 0, 1), normal: new THREE.Vector3(0, 1, 0) }]
+      });
+    const positions = (m: SceneObjectManager) =>
+      m.serialize().map((o) => (o.data.spots as Array<{ x: number }>)[0].x);
+
+    const first = create();
+    spawnAt(first, 1);
+    spawnAt(first, 2);
+
+    const reloaded = create();
+    reloaded.loadSerialized(JSON.parse(JSON.stringify(first.serialize())));
+    spawnAt(reloaded, 9);
+    expect(new Set(reloaded.serialize().map((o) => o.id)).size).toBe(3);
+    expect(reloaded.removeLast()).toBe(true);
+    expect(positions(reloaded)).toEqual([1, 2]);
+
+    // Alte Speicherstände mit doppelten IDs werden beim Laden repariert
+    const [a, b] = reloaded.serialize();
+    const repaired = create();
+    repaired.loadSerialized([a, { ...b, id: a.id }]);
+    expect(new Set(repaired.serialize().map((o) => o.id)).size).toBe(2);
+    expect(repaired.removeLast()).toBe(true);
+    expect(positions(repaired)).toEqual([1]);
+  });
+
+  it('überspringt beim Laden nur das beschädigte Objekt, nicht die ganze Szene', () => {
+    const manager = new SceneObjectManager(new THREE.Scene(), createDefaultObjectRegistry(), {
+      getSkeleton: () => null,
+      wind: new WindSystem(),
+      isNight: () => false
+    });
+    const item = (pluginId: string, data: Record<string, unknown>) => ({ id: '', pluginId, seed: 1, data });
+    const spot = { x: 1, y: 0, z: 1, nx: 0, ny: 1, nz: 0 };
+    manager.loadSerialized([
+      item('tulip', { spots: [null] }),
+      item('moss', { spots: [{ ...spot, x: 'kaputt' }] }),
+      item('gibt-es-nicht', {}),
+      item('moss', { spots: [spot] })
+    ]);
+    expect(manager.serialize().map((o) => o.data)).toEqual([{ spots: [spot] }]);
+  });
+
+  it('reserviert der Eule ihren Ast auch nach Neuladen und Baumwechsel', () => {
+    const grow = (seed: number) => generateTreeFromSketch('oak', createPresetSketch('oak'), seed).skeleton;
+    const create = (tree: { skeleton: TreeSkeleton }) =>
+      new SceneObjectManager(new THREE.Scene(), createDefaultObjectRegistry(), {
+        getSkeleton: () => tree.skeleton,
+        wind: new WindSystem(),
+        isNight: () => false
+      });
+
+    const tree = { skeleton: grow(1337) };
+    const manager = create(tree);
+    const [p5, p6] = [tree.skeleton.perchPoints[5], tree.skeleton.perchPoints[6]];
+    manager.spawnFromPlacement('owl', { perchPoint: p5 });
+    manager.spawnFromPlacement('owl', { perchPoint: p6 });
+    expect([p5.occupiedBy, p6.occupiedBy]).not.toContain(null);
+
+    const reloadedTree = { skeleton: grow(1337) };
+    const reloaded = create(reloadedTree);
+    reloaded.loadSerialized(JSON.parse(JSON.stringify(manager.serialize())));
+    expect(reloadedTree.skeleton.perchPoints.filter((p) => p.occupiedBy)).toHaveLength(2);
+    expect(reloadedTree.skeleton.perchPoints[5].occupiedBy).toBe(manager.serialize()[0].id);
+
+    for (let seed = 1; seed <= 30; seed++) {
+      reloadedTree.skeleton = grow(seed);
+      reloaded.notifyTreeChanged(reloadedTree.skeleton);
+      expect(reloadedTree.skeleton.perchPoints.filter((p) => p.occupiedBy)).toHaveLength(2);
+    }
+    reloaded.clear();
+    expect(reloadedTree.skeleton.perchPoints.every((p) => p.occupiedBy === null)).toBe(true);
+  });
+
+  it('setzt kein Tier, wenn bewusst kein Sitzplatz getroffen wurde', () => {
+    const skeleton = generateTreeFromSketch('oak', createPresetSketch('oak'), 1337).skeleton;
+    const manager = new SceneObjectManager(new THREE.Scene(), createDefaultObjectRegistry(), {
+      getSkeleton: () => skeleton,
+      wind: new WindSystem(),
+      isNight: () => false
+    });
+    for (const id of ['owl', 'sparrow', 'squirrel']) {
+      expect(manager.spawnFromPlacement(id, { perchPoint: null })).toBeNull();
+    }
   });
 });

@@ -6,6 +6,7 @@ import {
   mapStrokeToLianaPlacement,
   mapStrokeToStoneShape,
   mapStrokeToSurfaceHits,
+  mapStrokeToVolumeZone,
   mapTapToPerchPoint,
   projectWorldToScreen,
   screenToTree2D
@@ -204,5 +205,63 @@ describe('ProjectionMapper', () => {
     tree.dispose();
     managerWithTree.clear();
     manager.clear();
+  });
+
+  it('setzt Tiere nur bei einem Tipp auf oder nahe am Baum', () => {
+    const cam = makeEditCamera();
+    const { skeleton } = generateTreeFromSketch('oak', createPresetSketch('oak'), 1337);
+    const tap = (x: number, y: number) => mapTapToPerchPoint({ x, y }, skeleton, cam, width, height);
+
+    for (const [x, y] of [[5, 5], [width - 5, 5], [5, height - 5], [width - 5, height - 5]]) {
+      expect(tap(x, y)).toBeNull();
+    }
+
+    const target = skeleton.perchPoints[4];
+    const onScreen = projectWorldToScreen(target.position, cam, width, height);
+    expect(tap(onScreen.x + 25, onScreen.y - 20)).not.toBeNull();
+
+    // Sind die getroffenen Plätze belegt, weicht das Tier auf den nächsten freien aus
+    for (const p of skeleton.perchPoints) p.occupiedBy = 'jemand';
+    skeleton.perchPoints[0].occupiedBy = null;
+    expect(tap(onScreen.x, onScreen.y)).toBe(skeleton.perchPoints[0]);
+    expect(tap(5, 5)).toBeNull();
+  });
+
+  it('liefert für denselben Strich aus jeder Blickrichtung dieselbe Glühwürmchen-Zone', () => {
+    const stroke = [
+      { x: 250, y: 300 },
+      { x: 850, y: 480 }
+    ];
+    const zoneAt = (deg: number) => {
+      const rad = THREE.MathUtils.degToRad(deg);
+      const cam = new THREE.PerspectiveCamera(24, width / height, 0.1, 300);
+      cam.position.set(Math.sin(rad) * 29, 4.35, Math.cos(rad) * 29);
+      cam.lookAt(0, 4.35, 0);
+      cam.updateMatrixWorld();
+      const zone = mapStrokeToVolumeZone(stroke, cam, width, height, rad);
+      return { zone, screen: projectWorldToScreen(zone.center, cam, width, height) };
+    };
+
+    const front = zoneAt(0);
+    expect(front.zone.radiusX).toBeGreaterThan(2);
+    for (const deg of [45, 90, 180, 300]) {
+      const { zone, screen } = zoneAt(deg);
+      expect(zone.radiusX).toBeCloseTo(front.zone.radiusX, 4);
+      expect(zone.radiusZ).toBeCloseTo(front.zone.radiusZ, 4);
+      expect(screen.x).toBeCloseTo(front.screen.x, 1);
+      expect(zone.rotY).toBeCloseTo(THREE.MathUtils.degToRad(deg), 6);
+    }
+
+    // Der Schwarm breitet sich bei 90° entlang der Z-Achse aus statt entlang X
+    const manager = new SceneObjectManager(new THREE.Scene(), createDefaultObjectRegistry(), {
+      getSkeleton: () => null,
+      wind: new WindSystem(),
+      isNight: () => true
+    });
+    const swarm = manager.spawnFromPlacement('firefly', { volumeZone: zoneAt(90).zone }, 5)!;
+    const size = new THREE.Box3()
+      .setFromPoints(swarm.object3D.children.map((c) => c.position))
+      .getSize(new THREE.Vector3());
+    expect(size.z).toBeGreaterThan(size.x);
   });
 });

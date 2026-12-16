@@ -3,6 +3,7 @@ import type { CloudStrokeData } from '../core/AppState';
 import type { WindSystem } from '../core/WindSystem';
 import { createRng, randRange } from '../utils/rng';
 import { CLOUD_SPHERE_RADIUS } from './CloudSystem';
+import { averageAzimuth } from './skyMath';
 
 interface StormFlashUniforms {
   uFlashOrigin: { value: THREE.Vector3 };
@@ -453,13 +454,9 @@ export class StormCloudSystem {
     const rng = createRng(stroke.seed + 303);
     const pivot = new THREE.Group();
 
-    let avgAz = 0;
+    const avgAz = averageAzimuth(stroke.points);
     let avgEl = 0;
-    for (const p of stroke.points) {
-      avgAz += p.azimuth;
-      avgEl += p.elevation;
-    }
-    avgAz /= stroke.points.length;
+    for (const p of stroke.points) avgEl += p.elevation;
     avgEl /= stroke.points.length;
 
     const flashUniforms: StormFlashUniforms = {

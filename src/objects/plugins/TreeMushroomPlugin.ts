@@ -7,6 +7,7 @@ import type {
   PlacementPayload,
   SceneObjectPlugin
 } from '../types';
+import { reattachSurfaceSpots } from '../treeAttachment';
 
 interface SerializedShelfSpot {
   x: number;
@@ -215,5 +216,11 @@ export const TreeMushroomPlugin: SceneObjectPlugin = {
   createFromData(id: string, seed: number, data: Record<string, unknown>, ctx: ObjectSceneContext) {
     const spots = Array.isArray(data.spots) ? (data.spots as SerializedShelfSpot[]) : [];
     return buildTreeMushroomInstance(id, seed, spots, ctx.snowUniform);
+  },
+
+  adaptDataToTree(data, _seed, change) {
+    const spots = Array.isArray(data.spots) ? (data.spots as SerializedShelfSpot[]) : [];
+    const moved = reattachSurfaceSpots(spots, change, true);
+    return moved ? { ...data, spots: moved } : null;
   }
 };
