@@ -16,7 +16,7 @@ Eine rein code-basierte 3D-Web-App (Vite + TypeScript + Three.js) ohne externe T
 - **Vier Jahreszeiten:** Frühling (Blüten & rieselnde Blütenblätter), Sommer, Herbst (buntes, fallendes Laub) und Winter (kahle Zweige & Schnee) — mit eigenen Farben je Baumart und sanftem Übergang. Zu finden unter *Himmel → Jahreszeit*.
 - **Himmel, Wetter & Effekte (5 Kategorien):** *Himmelskörper* (Sonne/Mond mit dynamischem 3D-Licht), *Tageszeit* (Mondnacht, Dämmerung, Morgenlicht, Märchen-Tag), *Wetter* (Regen & Schnee inkl. sanft verschneiter Landschaft), *Bewölkung* (Wolken, dunkle Gewitterwolken mit alle 10–20 s gegabelten Hintergrund-Blitzen + fernem Donner & Nebelschwaden) sowie *Effekte* (Regenbögen & tanzende Nordlichter in 4 wählbaren Farbgebungen).
 - **Atmosphärische Klangwelt (mit Lautstärke- & Stumm-Regler):** Prozedural generierte, mystisch-beruhigende Harfen-/Celesta- & Pad-Melodie (reagiert auf Tag & Nacht), dezentes Wind- und Regenrauschen sowie vereinzelte, asset-abhängige Waldgeräusche für geladene Tiere (Eule, Spatzen, Eichhörnchen, Rehe, Maulwurf, Dachs — erzeugt mit Stable Audio SFX).
-- **Meine Bäume (Galerie):** Bis zu 12 Bäume mit Vorschaubild und Namen; öffnen, umbenennen, verdoppeln und löschen (mit Rückgängig). Gespeichert wird automatisch im Browser (`localStorage`), also nur auf dem jeweiligen Gerät.
+- **Meine Bäume (Galerie):** Zu finden im Edit Mode unter *Baum*. Bis zu 12 Bäume mit Vorschaubild und Namen; öffnen, umbenennen, verdoppeln und löschen (mit Rückgängig). Gespeichert wird automatisch im Browser (`localStorage`), also nur auf dem jeweiligen Gerät.
 - **Export & Laden:** PNG-Screenshot sowie JSON-Export/-Import. Ein geladener Baum bekommt einen eigenen Platz in der Galerie.
 
 ## Lokal starten

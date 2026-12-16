@@ -437,11 +437,11 @@ export class HudController {
 
     const bottomBar = document.createElement('div');
     bottomBar.className = 'view-bottom-bar';
-    bottomBar.appendChild(
-      this.createBtn('🌳 Meine Bäume', 'cta-btn', () => this.actions.onOpenGallery())
+    const editBtn = this.createBtn(
+      '✏️ Edit Mode (2D gestalten)',
+      'primary cta-edit-btn',
+      () => this.actions.onToggleMode('edit')
     );
-    const editBtn = this.createBtn('', 'primary cta-btn', () => this.actions.onToggleMode('edit'));
-    editBtn.innerHTML = '✏️ Edit Mode<span class="desktop-only-label"> (2D gestalten)</span>';
     bottomBar.appendChild(editBtn);
     this.root.appendChild(bottomBar);
   }
@@ -687,6 +687,14 @@ export class HudController {
     );
     actions.appendChild(
       this.createBtn('✨ Baum erzeugen', 'primary', () => this.actions.onGenerateTree(false))
+    );
+    actions.appendChild(
+      this.createBtn(
+        '🌳 Meine Bäume',
+        'highlight',
+        () => this.actions.onOpenGallery(),
+        'Alle gespeicherten Bäume ansehen, öffnen oder einen neuen pflanzen'
+      )
     );
     controlsRow.appendChild(actions);
 

@@ -60,8 +60,8 @@ export class TreeGallery {
     const note = document.createElement('p');
     note.className = 'gallery-note';
     note.textContent = this.lasting
-      ? 'Deine Bäume liegen nur auf diesem Gerät. Mit „Export“ und „Laden“ nimmst du einen Baum auf ein anderes mit.'
-      : '⚠️ Dein Browser speichert hier nichts dauerhaft: Beim Schließen der Seite gehen die Bäume verloren. Sichere sie mit „Export“.';
+      ? 'Deine Bäume liegen nur auf diesem Gerät. Mit „Export“ und „Laden“ in der 3D-Ansicht nimmst du einen Baum auf ein anderes mit.'
+      : '⚠️ Dein Browser speichert hier nichts dauerhaft: Beim Schließen der Seite gehen die Bäume verloren. Sichere sie in der 3D-Ansicht mit „Export“.';
 
     card.append(header, this.grid, note);
     this.refresh();
