@@ -97,6 +97,17 @@ export class ShedLeaves {
     if (this.litterLook) this.layLitter();
   }
 
+  /** Springt ohne Übergang in den Zielzustand, etwa nach dem Öffnen eines anderen Baums */
+  public settle(snowAmount: number): void {
+    this.layLitter();
+    this.litterShare = this.litterLook ? 1 : 0;
+    this.updateLitter(0, snowAmount);
+    for (const leaf of this.leaves) {
+      leaf.state = 'waiting';
+      leaf.timer = randRange(this.rng, 0, 9);
+    }
+  }
+
   public update(dt: number, wind: WindSystem, snowAmount: number): void {
     this.updateLitter(dt, snowAmount);
     this.updateFalling(dt, wind);

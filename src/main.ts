@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { AudioEngine } from './audio/AudioEngine';
 import {
   AppState,
+  createDefaultSky,
   type AuroraPaletteId,
   type BaukastenFilterCategory,
   type EditTab,
@@ -10,6 +11,7 @@ import {
   type SkyBodyType,
   type SkyCategory,
   type SkyMood,
+  type SkyStateData,
   type WeatherType
 } from './core/AppState';
 import {
@@ -22,6 +24,8 @@ import {
 } from './core/History';
 import { SceneManager } from './core/SceneManager';
 import { parseSerializedScene } from './core/sceneValidation';
+import { loadSoundVolume, openStorage, saveSoundVolume } from './core/storage';
+import { cleanTreeName, MAX_NAME_LENGTH, MAX_TREES, TreeLibrary } from './core/TreeLibrary';
 import { WindSystem } from './core/WindSystem';
 import { EditOverlay } from './editor/EditOverlay';
 import { ObjectEditor } from './editor/ObjectEditor';
@@ -60,7 +64,7 @@ import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
 import { createDefaultClearingStonePayloads } from './objects/plugins/StonePlugins';
 import type { PlacementPayload } from './objects/types';
-import { createPresetSketch, SPECIES_CONFIGS } from './tree/species';
+import { createPresetSketch, SPECIES_CONFIGS, SPECIES_LIST } from './tree/species';
 import { generateTreeFromSketch } from './tree/TreeGenerator';
 import type {
   FoliageStyle,
@@ -71,7 +75,9 @@ import type {
 } from './tree/types';
 import { createFpsDisplay } from './ui/fpsDisplay';
 import { HudController } from './ui/HudController';
+import { askChoice, askText, isModalOpen } from './ui/modal';
 import { ObjectToolbar } from './ui/ObjectToolbar';
+import { TreeGallery } from './ui/TreeGallery';
 
 const GROUND_ONLY_PLUGIN_IDS = new Set([
   'bluebell',
@@ -112,6 +118,8 @@ const SEASON_LABELS: Record<Season, string> = {
   winter: '⛄ Winter'
 };
 const BODY_LABELS: Record<SkyBodyType, string> = { sun: 'Sonne', moon: 'Mond' };
+const PORTRAIT_SIZE = 360;
+const STORAGE_FULL_MESSAGE = 'Der Speicher ist voll — bitte lösche zuerst einen anderen Baum';
 
 function bootstrap(): void {
   const webglCanvas = document.getElementById('webgl-canvas') as HTMLCanvasElement | null;
@@ -123,6 +131,8 @@ function bootstrap(): void {
   }
 
   const state = new AppState();
+  const { store, lasting } = openStorage();
+  const library = new TreeLibrary(store);
   const wind = new WindSystem();
   const audioEngine = new AudioEngine(state.soundVolume, './');
   let lastNonZeroVolume = state.soundVolume > 0.04 ? state.soundVolume : 0.15;
@@ -174,14 +184,21 @@ function bootstrap(): void {
     treeSeed: state.treeSeed,
     sketch: treeSketch,
     ...(currentSketch !== treeSketch ? { draftSketch: currentSketch } : {}),
-    sky: state.sky,
+    sky: copySky(state.sky),
     windStrength: state.windStrength,
-    soundVolume: state.soundVolume,
     objects: objectManager.serialize(),
     stonesManaged: true
   });
 
-  const persistScene = (): void => state.saveToStorage(serializeScene());
+  let saveFailed = false;
+  const persistScene = (): void => {
+    const saved = library.save(serializeScene());
+    if (!saved && !saveFailed) {
+      // Erst nach der Meldung zur eigentlichen Aktion, sonst würde diese den Hinweis gleich ersetzen
+      queueMicrotask(() => hud.showToast('⚠️ Speicher voll — Änderungen werden nicht mehr gesichert'));
+    }
+    saveFailed = !saved;
+  };
 
   const computeCategoryCount = (): number => {
     if (state.objectCategory === 'all') return objectManager.getCount();
@@ -245,12 +262,17 @@ function bootstrap(): void {
     objects: objectManager.serialize()
   });
 
-  const publishScene = (): void => {
+  const syncHud = (): void => {
+    state.treeName = library.activeName;
     state.canUndo = history.canUndo;
     state.canRedo = history.canRedo;
     objectEditor.refresh();
     state.emit();
+  };
+
+  const publishScene = (): void => {
     persistScene();
+    syncHud();
   };
 
   /**
@@ -418,6 +440,136 @@ function bootstrap(): void {
     const recorded = commitStep('sky', `${label} gelöscht`, `${label} wieder da`);
     showRemovedToast(`${label} gelöscht`, recorded);
   };
+
+  /** Frische Lichtung mit dem Beispielbaum der Art; die Steine gehören als Grundbild immer dazu. */
+  const growNewScene = (species: TreeSpeciesId, sky: SkyStateData): void => {
+    objectManager.clear();
+    spawnDefaultClearingStones();
+    state.species = species;
+    state.sky = sky;
+    currentSketch = createPresetSketch(species);
+    editOverlay.setSketch(currentSketch);
+    rebuildTree(species, currentSketch, state.treeSeed);
+    applySkyAndClouds(true, true, true, true, true);
+    updateObjectMeta();
+  };
+
+  /** Überspringt den Rest laufender Übergänge von Jahreszeit und Schnee */
+  const settleSeason = (): void => {
+    groundClearing.settle();
+    currentTree?.update(Infinity);
+    currentTree?.updateSnowVisibility?.(snowUniform.value);
+    shedLeaves.settle(snowUniform.value);
+  };
+
+  /** Das Bild des geöffneten Baums veraltet mit jeder Änderung; gebraucht wird es erst, wenn man ihn verlässt. */
+  const updatePortrait = (): void => {
+    const isFoliageXRayed = state.mode === 'edit' && state.editTab === 'objects';
+    if (!library.activeId || isFoliageXRayed) return;
+    settleSeason();
+    library.setActiveImage(sceneManager.capturePortrait(PORTRAIT_SIZE));
+  };
+
+  /** Nach jedem Baumwechsel: keine Übergänge aus der vorigen Szene, keine fremden Rückgängig-Schritte */
+  const finishTreeSwitch = (): void => {
+    settleSeason();
+    objectEditor.select(null);
+    history.reset(captureScene());
+    hud.dismissToast();
+    syncHud();
+  };
+
+  const openTree = (id: string): boolean => {
+    if (id === library.activeId) return true;
+    updatePortrait();
+    const scene = library.open(id);
+    if (!scene) {
+      hud.showToast('Dieser Baum lässt sich leider nicht öffnen');
+      return false;
+    }
+    loadSerializedScene(scene);
+    finishTreeSwitch();
+    return true;
+  };
+
+  /** Baut eine Szene auf einem neuen Platz auf. false = kein Speicherplatz, der bisherige Baum bleibt. */
+  const createTree = (buildScene: () => void, name?: string): boolean => {
+    updatePortrait();
+    const previous = serializeScene();
+    buildScene();
+    const created = library.create(serializeScene(), name);
+    if (created) {
+      finishTreeSwitch();
+    } else {
+      loadSerializedScene(previous);
+      syncHud();
+      hud.showToast(STORAGE_FULL_MESSAGE);
+    }
+    return created;
+  };
+
+  const gallery = new TreeGallery(
+    {
+      getTrees: () => library.list(),
+      getActiveId: () => library.activeId,
+
+      onOpen(id) {
+        if (openTree(id)) gallery.hide();
+        else gallery.refresh();
+      },
+
+      async onCreate() {
+        const species = await askChoice(
+          'Welche Baumart soll es werden?',
+          SPECIES_LIST.map(({ id, icon, name }) => ({ value: id, label: `${icon} ${name}` }))
+        );
+        if (!species) return;
+        const sky = { ...createDefaultSky(), clouds: createDefaultClouds() };
+        if (!createTree(() => growNewScene(species, sky))) return;
+        gallery.hide();
+        hud.showToast('🌱 Neuer Baum gepflanzt');
+      },
+
+      async onRename({ id, name }) {
+        const newName = cleanTreeName(await askText('Wie soll dein Baum heißen?', name, MAX_NAME_LENGTH));
+        if (!newName || newName === name) return;
+        if (!library.rename(id, newName)) hud.showToast(STORAGE_FULL_MESSAGE);
+        gallery.refresh();
+        syncHud();
+      },
+
+      onDuplicate({ id, name }) {
+        const copied = library.duplicate(id);
+        gallery.refresh();
+        hud.showToast(copied ? `⧉ „${name}“ verdoppelt` : STORAGE_FULL_MESSAGE);
+      },
+
+      async onRemove({ id, name }) {
+        const confirmed = await askChoice(`Möchtest du „${name}“ löschen?`, [
+          { value: true, label: '🗑️ Löschen', look: 'danger' }
+        ]);
+        if (!confirmed) return;
+
+        // Erst einen anderen Baum öffnen, damit nie eine Szene ohne eigenen Platz zu sehen ist
+        const wasOpen = id === library.activeId;
+        const others = library.list().filter((entry) => entry.id !== id);
+        if (wasOpen && !others.some((entry) => openTree(entry.id))) return;
+
+        const restore = library.remove(id);
+        gallery.refresh();
+        hud.showToast(`„${name}“ gelöscht`, {
+          label: '↩ Rückgängig',
+          onClick: () => {
+            const restored = restore();
+            if (restored && wasOpen) openTree(id);
+            gallery.refresh();
+            hud.showToast(restored ? `↩ „${name}“ ist wieder da` : STORAGE_FULL_MESSAGE);
+          }
+        });
+      }
+    },
+    lasting
+  );
 
   const syncEditCameraAndVisuals = (): void => {
     if (state.mode === 'edit') {
@@ -758,6 +910,11 @@ function bootstrap(): void {
       syncEditCameraAndVisuals();
     },
 
+    onOpenGallery() {
+      updatePortrait();
+      gallery.show();
+    },
+
     onSelectEditTab(tab) {
       state.setEditTab(tab);
       if (tab === 'tree') {
@@ -768,32 +925,30 @@ function bootstrap(): void {
 
     async onSelectSpecies(species) {
       if (species === state.species) return;
-      const confirmed = await hud.showConfirmDialog(
-        'Mit einer neuen Baumart beginnst du eine neue Szene: Dein Baum, alle platzierten Objekte und die Himmels-Elemente werden entfernt. Mit ↩ kannst du sie danach zurückholen. Fortfahren?'
+      const { name } = SPECIES_CONFIGS[species];
+      const replace = { value: 'replace', label: 'Jetzigen Baum ersetzen' } as const;
+      const choice = await askChoice(
+        library.isFull
+          ? `Neue Baumart: ${name}. Alle ${MAX_TREES} Plätze in „Meine Bäume“ sind belegt. Möchtest du deinen jetzigen Baum ersetzen? Er verschwindet samt Objekten und Himmels-Elementen; mit ↩ holst du ihn zurück.`
+          : `Neue Baumart: ${name}. Möchtest du einen neuen Baum anlegen? „${library.activeName}“ bleibt dann unverändert in „Meine Bäume“.`,
+        library.isFull
+          ? [replace]
+          : [{ value: 'new', label: '🌱 Neuen Baum anlegen', look: 'primary' }, replace]
       );
-      if (!confirmed) return;
+      if (!choice) return;
 
-      objectManager.clear();
-      // Default-Steine der Lichtung bleiben beim Baumwechsel als harmonisches Grundbild erhalten!
-      spawnDefaultClearingStones();
-      state.sky.clouds = [];
-      state.sky.stormClouds = [];
-      state.sky.mist = [];
-      state.sky.rainbows = [];
-      state.sky.auroras = [];
-      state.sky.weather = 'none';
-      applySkyAndClouds(true, true, true, true, true);
-
-      state.setSpecies(species);
-      currentSketch = createPresetSketch(species);
-      editOverlay.setSketch(currentSketch);
-      rebuildTree(species, currentSketch, state.treeSeed);
-      updateObjectMeta();
-      const recorded = commitStep(
-        null,
-        `Neue Baumart: ${SPECIES_CONFIGS[species].name}`,
-        'Vorherige Szene wieder da'
-      );
+      // Tages- und Jahreszeit bleiben, alles Gemalte am Himmel gehört zum bisherigen Baum
+      const { body, mood, season, azimuth, elevation } = state.sky;
+      const sky = { ...createDefaultSky(), body, mood, season, azimuth, elevation };
+      if (choice === 'new') {
+        const previousName = library.activeName;
+        if (createTree(() => growNewScene(species, sky))) {
+          hud.showToast(`🌱 Neuer Baum — „${previousName}“ bleibt in „Meine Bäume“`);
+        }
+        return;
+      }
+      growNewScene(species, sky);
+      const recorded = commitStep(null, `Neue Baumart: ${name}`, 'Vorherige Szene wieder da');
       showRemovedToast('Baumart gewechselt — neue Szene begonnen', recorded);
     },
 
@@ -993,7 +1148,7 @@ function bootstrap(): void {
       if (value > 0.04) lastNonZeroVolume = value;
       state.setSoundVolume(value);
       audioEngine.setVolume(value);
-      persistScene();
+      saveSoundVolume(store, value);
     },
 
     onToggleMute() {
@@ -1008,7 +1163,7 @@ function bootstrap(): void {
         audioEngine.setVolume(0);
         hud.showToast('🔇 Ton deaktiviert');
       }
-      persistScene();
+      saveSoundVolume(store, state.soundVolume);
     },
 
     onQuickToggleDayNight() {
@@ -1033,27 +1188,31 @@ function bootstrap(): void {
       const dataUrl = sceneManager.captureScreenshotDataUrl();
       const a = document.createElement('a');
       a.href = dataUrl;
-      a.download = `magic-tree-${state.species}.png`;
+      a.download = `${getFileName()}.png`;
       a.click();
       hud.showToast('📸 PNG-Screenshot gespeichert');
     },
 
     onExportJson() {
-      const blob = new Blob([JSON.stringify(serializeScene(), null, 2)], { type: 'application/json' });
+      const file = { ...serializeScene(), name: library.activeName };
+      const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `magic-tree-${state.species}.json`;
+      a.download = `${getFileName()}.json`;
       a.click();
       URL.revokeObjectURL(url);
       hud.showToast('💾 Szene als JSON exportiert');
     },
 
-    onImportJson(jsonText: string) {
+    async onImportJson(jsonText: string) {
       // Erst prüfen, dann laden: eine ungültige Datei lässt die aktuelle Szene unberührt
       let scene: SerializedScene | null = null;
+      let name: string | null = null;
       try {
-        scene = parseSerializedScene(JSON.parse(jsonText));
+        const file = JSON.parse(jsonText);
+        scene = parseSerializedScene(file);
+        name = cleanTreeName(file?.name);
       } catch {
         // Kein gültiges JSON
       }
@@ -1061,11 +1220,29 @@ function bootstrap(): void {
         hud.showToast('Datei konnte nicht geladen werden — deine Szene bleibt unverändert');
         return;
       }
-      loadSerializedScene(scene);
+      const loadedScene = scene;
+      if (!library.isFull) {
+        if (createTree(() => loadSerializedScene(loadedScene), name ?? undefined)) {
+          hud.showToast(`📂 „${library.activeName}“ geladen und in „Meine Bäume“ abgelegt`);
+        }
+        return;
+      }
+      const confirmed = await askChoice(
+        `Alle ${MAX_TREES} Plätze in „Meine Bäume“ sind belegt. Soll der geladene Baum „${library.activeName}“ ersetzen? Mit ↩ holst du ihn zurück.`,
+        [{ value: true, label: 'Ersetzen', look: 'danger' }]
+      );
+      if (!confirmed) return;
+      loadSerializedScene(loadedScene);
       const recorded = commitStep(null, 'Szene geladen', 'Vorherige Szene wieder da');
       showRemovedToast('📂 Szene erfolgreich geladen!', recorded);
     }
   });
+
+  /** Dateiname aus dem Baumnamen; was darin Probleme machen könnte, wird zum Bindestrich */
+  const getFileName = (): string => {
+    const name = library.activeName.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+    return `magic-tree-${name || state.species}`;
+  };
 
   const loadSerializedScene = (saved: SerializedScene): void => {
     state.species = saved.species;
@@ -1073,16 +1250,14 @@ function bootstrap(): void {
     state.treeSeed = saved.treeSeed;
     state.windStrength = saved.windStrength;
     wind.setStrength(state.windStrength);
-    state.soundVolume = saved.soundVolume ?? 0.15;
-    if (state.soundVolume > 0.04) lastNonZeroVolume = state.soundVolume;
-    audioEngine.setVolume(state.soundVolume);
     state.sky = saved.sky;
 
-    applySkyAndClouds(true, true, true, true, true);
     // Alte Objekte zuerst entfernen, damit sie nicht noch an den neuen Baum angepasst werden
     objectManager.clear();
     const savedTreeSketch = saved.sketch ?? createPresetSketch(state.species);
     rebuildTree(state.species, savedTreeSketch, state.treeSeed);
+    // Nach dem Baum, sonst bekäme der alte noch das Laub der neuen Jahreszeit
+    applySkyAndClouds(true, true, true, true, true);
     currentSketch = saved.draftSketch ?? savedTreeSketch;
     editOverlay.setSketch(currentSketch);
     objectManager.loadSerialized(saved.objects);
@@ -1095,28 +1270,23 @@ function bootstrap(): void {
 
   const startFreshScene = (): void => {
     wind.setStrength(state.windStrength);
-    state.sky.clouds = createDefaultClouds();
-    applySkyAndClouds(true, true, true, true, true);
-    currentSketch = createPresetSketch(state.species);
-    editOverlay.setSketch(currentSketch);
-    rebuildTree(state.species, currentSketch, state.treeSeed);
-    spawnDefaultClearingStones();
+    growNewScene(state.species, { ...createDefaultSky(), clouds: createDefaultClouds() });
     spawnEnchantedStarterObjects(currentTree, objectManager, groundClearing);
     updateObjectMeta();
     persistScene();
   };
 
-  const stored = state.loadFromStorage();
-  if (stored.scene) {
-    loadSerializedScene(stored.scene);
-  } else {
-    if (stored.unreadable) {
-      state.backupUnreadableScene();
-      hud.showToast('Gespeicherte Szene war nicht lesbar — neue Startszene geladen');
-    }
-    startFreshScene();
-  }
+  const stored = library.openLast();
+  state.soundVolume = loadSoundVolume(store) ?? stored.scene?.soundVolume ?? state.soundVolume;
+  if (state.soundVolume > 0.04) lastNonZeroVolume = state.soundVolume;
+  audioEngine.setVolume(state.soundVolume);
+  saveSoundVolume(store, state.soundVolume);
+
+  if (stored.scene) loadSerializedScene(stored.scene);
+  else startFreshScene();
   const history = new SceneHistory(captureScene());
+  finishTreeSwitch();
+  if (stored.unreadable) hud.showToast('Der zuletzt geöffnete Baum war leider nicht lesbar');
 
   state.subscribe((snap) => {
     const isMoveTool =
@@ -1133,7 +1303,7 @@ function bootstrap(): void {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (hud.isDialogOpen()) return;
+    if (isModalOpen()) return;
     if (objectEditor.getSelection()) {
       if (e.key === 'Escape') objectEditor.select(null);
       else if (e.key === 'Delete') removeSelectedObject();

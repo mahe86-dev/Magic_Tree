@@ -18,6 +18,7 @@ describe('HUD-Neuaufbau', () => {
 
   it('baut bei jeder sichtbaren Änderung neu auf', () => {
     const changes: Array<(s: AppState) => void> = [
+      (s) => (s.treeName = 'Omas Birke'),
       (s) => s.setMode('edit'),
       (s) => s.setEditTab('sky'),
       (s) => s.setSpecies('pine'),

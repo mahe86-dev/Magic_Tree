@@ -349,6 +349,22 @@ describe('Fallendes Laub', () => {
     expect(shed.litterMesh.count).toBeLessThan(before * 0.25);
   });
 
+  it('liegt nach dem Öffnen eines Herbstbaums sofort da und ist nach dem Wechsel sofort weg', () => {
+    const wind = new WindSystem();
+    const shed = new ShedLeaves(new THREE.Scene(), groundAt);
+    shed.setTree(grow('oak', 'autumn'), 'autumn');
+    shed.settle(0);
+    expect(shed.litterMesh.count).toBeGreaterThan(200);
+    for (let i = 0; i < 600; i++) shed.update(1 / 30, wind, 0);
+    expect(shed.fallingMesh.count).toBeGreaterThan(0);
+
+    shed.setTree(grow('oak', 'winter'), 'winter');
+    shed.settle(1);
+    expect(shed.litterMesh.visible).toBe(false);
+    shed.update(1 / 60, wind, 1);
+    expect(shed.fallingMesh.visible).toBe(false);
+  });
+
   it('von der Kiefer fallen keine Laubblätter', () => {
     const { shed, step } = setup('pine', 'autumn');
     step(15);
@@ -370,6 +386,27 @@ describe('Boden in den Jahreszeiten', () => {
     const [r, g] = run('autumn');
     expect(r).toBeGreaterThan(g);
     run('summer').forEach((v) => expect(v).toBeCloseTo(1, 4));
+  });
+});
+
+describe('Boden nach dem Öffnen eines anderen Baums', () => {
+  it('zeigt Schnee und Farben ohne Übergang', () => {
+    const snow = { value: 0 };
+    const ground = new GroundClearing(new THREE.Scene(), new WindSystem(), snow);
+    const color = (ground.groundMesh.material as THREE.MeshStandardMaterial).color;
+    ground.setSeason('winter');
+    ground.setSnowTarget(true);
+    ground.settle();
+    const settled = color.toArray();
+    expect(snow.value).toBe(1);
+    for (let i = 0; i < 100; i++) ground.update(1 / 30);
+    color.toArray().forEach((v, i) => expect(v).toBeCloseTo(settled[i], 6));
+
+    ground.setSeason('summer');
+    ground.setSnowTarget(false);
+    ground.settle();
+    expect(snow.value).toBe(0);
+    expect(color.toArray()).toEqual([1, 1, 1]);
   });
 });
 

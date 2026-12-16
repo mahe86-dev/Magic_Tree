@@ -126,6 +126,13 @@ export class GroundClearing {
     this.season = season;
   }
 
+  /** Springt ohne Übergang in den Zielzustand, etwa nach dem Öffnen eines anderen Baums */
+  public settle(): void {
+    this.groundColor.copy(SEASON_TINTS[this.season].ground);
+    this.grassColor.copy(SEASON_TINTS[this.season].grass);
+    this.snowUniform.value = this.targetSnow;
+  }
+
   public update(dt: number): void {
     // Gleitet unabhängig von der Bildrate in die Farben der Jahreszeit
     const tint = SEASON_TINTS[this.season];

@@ -51,6 +51,13 @@ export class SceneHistory {
     return this.future.length > 0;
   }
 
+  /** Beginnt von vorn: Die Schritte eines anderen Baums dürfen diesen nicht verändern. */
+  public reset(present: SceneSnapshot): void {
+    this.past = [];
+    this.future = [];
+    this.present = present;
+  }
+
   /** Merkt sich den Stand nach einer Aktion. false = es hat sich nichts geändert, kein neuer Schritt. */
   public record(step: HistoryStep, after: SceneSnapshot): boolean {
     if (isSame(this.present, after)) return false;

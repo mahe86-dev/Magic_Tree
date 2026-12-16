@@ -188,6 +188,9 @@ body,
 }
 
 .brand-sub {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.8rem;
   color: var(--text-muted);
 }
@@ -293,11 +296,15 @@ body,
   padding-bottom: 4px;
 }
 
-.cta-edit-btn {
+.cta-btn {
   border-radius: var(--radius-pill);
   padding: 12px 24px;
   font-size: 0.96rem;
   min-height: 48px;
+}
+
+.cta-btn:not(.primary) {
+  background: var(--bg-glass-strong);
 }
 
 /* Edit-Mode Top Tabs */
@@ -553,7 +560,8 @@ body,
   visibility: hidden;
   pointer-events: none;
   transition: opacity 0.22s ease, transform 0.22s ease, visibility 0.22s;
-  z-index: 50;
+  /* Auch über der Galerie sichtbar */
+  z-index: 110;
   box-shadow: var(--shadow-soft);
 }
 
@@ -561,6 +569,12 @@ body,
   opacity: 1;
   visibility: visible;
   transform: translateX(-50%) translateY(0);
+}
+
+/* Über der Galerie unten, sonst verdeckt die Meldung deren Titel und den Schließen-Knopf */
+body:has(.gallery) .toast {
+  top: auto;
+  bottom: max(20px, env(safe-area-inset-bottom));
 }
 
 .toast.has-action {
@@ -646,7 +660,7 @@ body,
   text-align: center;
 }
 
-/* Bestätigungs-Modal im Mystic-Glass-Stil */
+/* Rückfragen und Galerie im Mystic-Glass-Stil */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -685,6 +699,181 @@ body,
   gap: 10px;
 }
 
+.modal-actions.stacked {
+  flex-direction: column;
+}
+
+.modal-actions.stacked .btn {
+  min-height: 46px;
+}
+
+.modal-card:focus {
+  outline: none;
+}
+
+.modal-input {
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 14px;
+  border: 1px solid rgba(160, 215, 228, 0.4);
+  border-radius: 12px;
+  background: rgba(24, 38, 66, 0.72);
+  color: var(--text-main);
+  font: inherit;
+  /* Unter 16px zoomt das iPhone beim Antippen in die Seite hinein */
+  font-size: 1rem;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.modal-input:focus {
+  outline: none;
+  border-color: var(--border-active);
+}
+
+/* Galerie „Meine Bäume“ */
+.modal-card.gallery {
+  width: min(94vw, 880px);
+  max-height: 90vh;
+  max-height: 90dvh;
+  padding: 16px;
+  gap: 12px;
+}
+
+.gallery-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.gallery-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.gallery-count {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(160, 215, 228, 0.35) transparent;
+}
+
+.gallery-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.gallery-new,
+.tree-card {
+  border: 1px solid rgba(160, 215, 228, 0.22);
+  border-radius: 14px;
+}
+
+.gallery-new {
+  flex-direction: column;
+  min-height: 176px;
+  border-style: dashed;
+  white-space: normal;
+}
+
+.gallery-new-icon {
+  font-size: 2rem;
+}
+
+.tree-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px;
+  background: rgba(24, 38, 66, 0.6);
+}
+
+.tree-card.active {
+  border-color: var(--border-active);
+}
+
+.tree-card.opening {
+  opacity: 0.55;
+}
+
+.tree-card-open {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  margin: 0 0 6px;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 10px;
+  background: rgba(11, 18, 34, 0.7);
+  font-size: 2.6rem;
+  cursor: pointer;
+}
+
+.tree-card-open:focus-visible {
+  outline: 2px solid var(--accent-emerald);
+}
+
+.tree-card-open img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.tree-card-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: rgba(13, 40, 38, 0.88);
+  color: #b8ffe4;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.tree-card-name {
+  overflow: hidden;
+  padding: 0 4px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-card-date {
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.tree-card-buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tree-card-buttons .btn {
+  flex: 1;
+  min-height: 42px;
+  padding: 0;
+  font-size: 1rem;
+}
+
 /* Auf Handys und Tablets: Der Weichzeichner müsste über dem bewegten 3D-Bild in jedem Bild neu
    berechnet werden. Dichtere Flächen bleiben dort auch ohne ihn gut lesbar. */
 @media (pointer: coarse) {
@@ -715,6 +904,22 @@ body,
     min-height: 40px;
     padding: 7px 10px;
     font-size: 0.8rem;
+  }
+
+  .cta-btn {
+    min-height: 48px;
+    padding: 10px 16px;
+    font-size: 0.9rem;
+  }
+
+  .modal-card.gallery {
+    width: 100%;
+    padding: 12px;
+  }
+
+  .gallery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+    gap: 10px;
   }
 
   .edit-tabs {

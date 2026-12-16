@@ -1,5 +1,4 @@
 import type { FoliageStyle, Season, TreeSpeciesId, TreeSketchData } from '../tree/types';
-import { parseSerializedScene } from './sceneValidation';
 
 export type AppMode = 'view' | 'edit';
 export type EditTab = 'tree' | 'objects' | 'sky';
@@ -71,6 +70,7 @@ export interface SerializedScene {
   draftSketch?: TreeSketchData;
   sky: SkyStateData;
   windStrength: number;
+  /** Nur noch in älteren Szenen; inzwischen gilt die Lautstärke für das ganze Gerät */
   soundVolume?: number;
   objects: SerializedPlacedObject[];
   /** Markiert, dass Default-Steine bereits als Baukasten-Objekte verwaltet werden */
@@ -78,6 +78,7 @@ export interface SerializedScene {
 }
 
 export interface AppStateSnapshot {
+  treeName: string;
   mode: AppMode;
   editTab: EditTab;
   species: TreeSpeciesId;
@@ -101,12 +102,27 @@ export interface AppStateSnapshot {
 
 type StateListener = (state: AppStateSnapshot) => void;
 
-const STORAGE_KEY = 'magic-tree-scene-v1';
-const UNREADABLE_BACKUP_KEY = `${STORAGE_KEY}-unreadable`;
+/** Klarer Sommertag ohne Wolken und Effekte */
+export function createDefaultSky(): SkyStateData {
+  return {
+    body: 'sun',
+    mood: 'day',
+    season: 'summer',
+    azimuth: -0.45,
+    elevation: 0.56,
+    clouds: [],
+    stormClouds: [],
+    mist: [],
+    rainbows: [],
+    auroras: [],
+    weather: 'none'
+  };
+}
 
 export class AppState {
   private listeners = new Set<StateListener>();
 
+  public treeName = '';
   public mode: AppMode = 'view';
   public editTab: EditTab = 'tree';
   public species: TreeSpeciesId = 'oak';
@@ -126,22 +142,11 @@ export class AppState {
   public canUndo = false;
   public canRedo = false;
 
-  public sky: SkyStateData = {
-    body: 'sun',
-    mood: 'day',
-    season: 'summer',
-    azimuth: -0.45,
-    elevation: 0.56,
-    clouds: [],
-    stormClouds: [],
-    mist: [],
-    rainbows: [],
-    auroras: [],
-    weather: 'none'
-  };
+  public sky: SkyStateData = createDefaultSky();
 
   public getSnapshot(): AppStateSnapshot {
     return {
+      treeName: this.treeName,
       mode: this.mode,
       editTab: this.editTab,
       species: this.species,
@@ -249,40 +254,5 @@ export class AppState {
   public setSoundVolume(volume: number): void {
     this.soundVolume = Math.max(0, Math.min(1, volume));
     this.emit();
-  }
-
-  public saveToStorage(scene: SerializedScene): void {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(scene));
-    } catch {
-      // Ignorieren, falls Storage voll oder im Private-Mode blockiert
-    }
-  }
-
-  /** Liefert die gespeicherte Szene; `unreadable` = es gab eine, sie ist aber nicht lesbar. */
-  public loadFromStorage(): { scene: SerializedScene | null; unreadable: boolean } {
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(STORAGE_KEY);
-    } catch {
-      // Storage im Private-Mode blockiert -> wie ein Erststart behandeln
-    }
-    if (!raw) return { scene: null, unreadable: false };
-    try {
-      const scene = parseSerializedScene(JSON.parse(raw));
-      return { scene, unreadable: scene === null };
-    } catch {
-      return { scene: null, unreadable: true };
-    }
-  }
-
-  /** Legt einen nicht ladbaren Speicherstand beiseite, bevor ihn die Startszene überschreibt. */
-  public backupUnreadableScene(): void {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) localStorage.setItem(UNREADABLE_BACKUP_KEY, raw);
-    } catch {
-      // Ohne verfügbaren Storage gibt es nichts zu sichern
-    }
   }
 }

@@ -12,6 +12,11 @@ export interface CameraTargetState {
 /** Blick im Edit-Modus: auf den Baum, hoch in den Himmel oder auf Baum und Boden */
 export type EditView = 'tree' | 'sky' | 'landscape';
 
+/** Fester Blick für die Vorschaubilder, damit alle Bäume in der Galerie gleich groß wirken */
+const PORTRAIT_POSITION = new THREE.Vector3(2.6, 5, 17);
+const PORTRAIT_TARGET = new THREE.Vector3(0, 4.1, 0);
+const PORTRAIT_FOV = 38;
+
 /**
  * Verwaltet WebGL-Renderer, Szene, Kamera, OrbitControls sowie die weiche
  * Überblendung zwischen freier 3D-Ansicht und der 2D-Projektions-Kamera im Edit Mode.
@@ -232,5 +237,36 @@ export class SceneManager {
   public captureScreenshotDataUrl(): string {
     this.render();
     return this.canvas.toDataURL('image/png');
+  }
+
+  /** Quadratisches Vorschaubild des Baums, egal wohin die Kamera gerade blickt */
+  public capturePortrait(size: number): string {
+    const { width, height } = this.canvas;
+    const { aspect } = this.camera;
+    const camera = new THREE.PerspectiveCamera(PORTRAIT_FOV, aspect, 0.1, 320);
+    if (aspect < 1) {
+      // Im Hochformat begrenzt die Breite das Quadrat, der Blickwinkel gilt aber für die Höhe
+      const halfFov = THREE.MathUtils.degToRad(PORTRAIT_FOV / 2);
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(halfFov) / aspect));
+      camera.updateProjectionMatrix();
+    }
+    camera.position.copy(PORTRAIT_POSITION);
+    camera.lookAt(PORTRAIT_TARGET);
+    camera.updateMatrixWorld();
+
+    this.renderer.shadowMap.needsUpdate = true;
+    this.postProcessing.render(this.renderer, this.scene, camera);
+
+    const image = document.createElement('canvas');
+    image.width = size;
+    image.height = size;
+    const ctx = image.getContext('2d')!;
+    ctx.imageSmoothingQuality = 'high';
+    const side = Math.min(width, height);
+    ctx.drawImage(this.canvas, (width - side) / 2, (height - side) / 2, side, side, 0, 0, size, size);
+
+    // Noch vor dem nächsten Bildaufbau wieder die normale Ansicht zeichnen, sonst blitzt das Porträt auf
+    this.render();
+    return image.toDataURL('image/jpeg', 0.82);
   }
 }

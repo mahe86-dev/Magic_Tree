@@ -74,6 +74,17 @@ describe('Verlauf', () => {
     expect(last!.treeSeed).toBe(10);
   });
 
+  it('beginnt nach dem Öffnen eines anderen Baums von vorn', () => {
+    const history = new SceneHistory(scene(1));
+    history.record(step('A'), scene(2));
+    history.record(step('B'), scene(3));
+    history.undo();
+    history.reset(scene(70));
+    expect([history.canUndo, history.canRedo]).toEqual([false, false]);
+    history.record(step('C'), scene(71));
+    expect(history.undo()!.target.treeSeed).toBe(70);
+  });
+
   it('legt keinen leeren Schritt an, wenn sich nichts geändert hat', () => {
     const history = new SceneHistory(scene(1));
     history.record(step('A'), scene(2));

@@ -14,9 +14,11 @@ import { AURORA_PALETTE_LIST } from '../environment/AuroraSystem';
 import type { ObjectRegistry } from '../objects/ObjectRegistry';
 import { SPECIES_CONFIGS, SPECIES_LIST } from '../tree/species';
 import type { FoliageStyle, Season, TreeSpeciesId } from '../tree/types';
+import { createButton } from './modal';
 
 export interface HudActions {
   onToggleMode: (mode: 'view' | 'edit') => void;
+  onOpenGallery: () => void;
   onSelectEditTab: (tab: EditTab) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -123,7 +125,6 @@ export class HudController {
   private readonly toastEl: HTMLDivElement;
   private readonly fileInput: HTMLInputElement;
   private toastTimer: number | null = null;
-  private dialogOpen = false;
 
   // Persistente Dock-Position & Einklapp-Zustände über Re-Renders hinweg
   private dockOffsetX = 0;
@@ -186,64 +187,6 @@ export class HudController {
 
   public dismissToast(): void {
     this.toastEl.classList.remove('visible');
-  }
-
-  public isDialogOpen(): boolean {
-    return this.dialogOpen;
-  }
-
-  public showConfirmDialog(message: string): Promise<boolean> {
-    return new Promise((resolve) => {
-      this.dialogOpen = true;
-      const backdrop = document.createElement('div');
-      backdrop.className = 'modal-backdrop';
-
-      const card = document.createElement('div');
-      card.className = 'modal-card';
-      card.setAttribute('role', 'dialog');
-      card.setAttribute('aria-modal', 'true');
-
-      const text = document.createElement('p');
-      text.className = 'modal-message';
-      text.textContent = message;
-      card.appendChild(text);
-
-      const actions = document.createElement('div');
-      actions.className = 'modal-actions';
-
-      const cleanup = (result: boolean) => {
-        window.removeEventListener('keydown', onKeyDown);
-        backdrop.remove();
-        this.dialogOpen = false;
-        resolve(result);
-      };
-
-      // Enter löst von selbst den fokussierten Knopf aus. Ein eigener Enter-Handler würde auch
-      // dann bestätigen, wenn der Fokus auf „Abbrechen“ liegt.
-      const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') cleanup(false);
-        if (e.key === 'Tab') {
-          e.preventDefault();
-          (document.activeElement === okBtn ? cancelBtn : okBtn).focus();
-        }
-      };
-
-      const cancelBtn = this.createBtn('Abbrechen', '', () => cleanup(false));
-      const okBtn = this.createBtn('OK', 'primary', () => cleanup(true));
-
-      actions.appendChild(cancelBtn);
-      actions.appendChild(okBtn);
-      card.appendChild(actions);
-      backdrop.appendChild(card);
-
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) cleanup(false);
-      });
-
-      window.addEventListener('keydown', onKeyDown);
-      document.body.appendChild(backdrop);
-      okBtn.focus();
-    });
   }
 
   public render(state: AppStateSnapshot): void {
@@ -358,10 +301,9 @@ export class HudController {
 
     const brand = document.createElement('div');
     brand.className = 'glass-panel brand-pill';
-    brand.innerHTML = `
-      <span class="brand-title">✨ Magic Tree</span>
-      <span class="brand-sub">${speciesCfg.icon} ${speciesCfg.name}</span>
-    `;
+    brand.innerHTML = '<span class="brand-title">✨ Magic Tree</span><span class="brand-sub"></span>';
+    // Den Namen vergibt der Nutzer (oder eine geladene Datei): nie als HTML einsetzen
+    brand.querySelector('.brand-sub')!.textContent = `${speciesCfg.icon} ${state.treeName}`;
     topBar.appendChild(brand);
 
     const menuWrap = document.createElement('div');
@@ -495,11 +437,11 @@ export class HudController {
 
     const bottomBar = document.createElement('div');
     bottomBar.className = 'view-bottom-bar';
-    const editBtn = this.createBtn(
-      '✏️ Edit Mode (2D gestalten)',
-      'primary cta-edit-btn',
-      () => this.actions.onToggleMode('edit')
+    bottomBar.appendChild(
+      this.createBtn('🌳 Meine Bäume', 'cta-btn', () => this.actions.onOpenGallery())
     );
+    const editBtn = this.createBtn('', 'primary cta-btn', () => this.actions.onToggleMode('edit'));
+    editBtn.innerHTML = '✏️ Edit Mode<span class="desktop-only-label"> (2D gestalten)</span>';
     bottomBar.appendChild(editBtn);
     this.root.appendChild(bottomBar);
   }
@@ -1080,12 +1022,8 @@ export class HudController {
     onClick: () => void,
     title?: string
   ): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `btn ${extraClass}`.trim();
-    btn.textContent = text;
+    const btn = createButton(text, extraClass, onClick);
     if (title) btn.title = title;
-    btn.addEventListener('click', onClick);
     return btn;
   }
 }
