@@ -268,6 +268,7 @@ export class SkySystem {
     this.applyState({
       body: this.body,
       mood: this.mood,
+      season: 'summer',
       azimuth: this.azimuth,
       elevation: this.elevation,
       clouds: [],

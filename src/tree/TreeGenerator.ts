@@ -9,6 +9,7 @@ import {
   createRealisticFoliageTexture,
   createRealisticWillowStrandGeometry
 } from './RealisticFoliage';
+import { shuffled, SeasonalFoliage, type LeafLayer, type LeafTint } from './SeasonalFoliage';
 import { buildVolumeFromSketch, type VolumeEnvelope } from './SketchToVolume';
 import { SPECIES_CONFIGS, type SpeciesConfig } from './species';
 import type {
@@ -17,6 +18,7 @@ import type {
   FoliageStyle,
   GeneratedTree,
   PerchPoint,
+  Season,
   TreeSkeleton,
   TreeSketchData,
   TreeSpeciesId
@@ -47,7 +49,8 @@ export function generateTreeFromSketch(
   seed: number,
   wind?: WindSystem,
   snowUniform?: SnowUniform,
-  foliageStyle: FoliageStyle = 'realistic'
+  foliageStyle: FoliageStyle = 'realistic',
+  season: Season = 'summer'
 ): GeneratedTree {
   const cfg = SPECIES_CONFIGS[species];
   const rng = createRng(seed);
@@ -82,7 +85,7 @@ export function generateTreeFromSketch(
 
   // 6. Prozedurales Laub (InstancedMesh + Wind-Shader + oberseitiger Schneefilm)
   const foliageMaterials: THREE.MeshStandardMaterial[] = [];
-  const foliageMeshes = buildFoliageMeshes(
+  const leafLayers = buildLeafLayers(
     skeleton,
     envelope,
     cfg,
@@ -92,9 +95,8 @@ export function generateTreeFromSketch(
     foliageStyle,
     foliageMaterials
   );
-  for (const m of foliageMeshes) {
-    group.add(m);
-  }
+  const foliage = new SeasonalFoliage(skeleton, leafLayers, foliageStyle, season);
+  group.add(foliage.group);
 
   // 7. Durchgehende, flache 3D-Schneedecke über den Oberseiten der Hauptäste & Wurzelanläufe
   const snowBlanket = buildContinuousBranchSnowBlanket(skeleton, rng, snowUniform);
@@ -128,11 +130,7 @@ export function generateTreeFromSketch(
     barkMaterial.map?.dispose();
     barkMaterial.bumpMap?.dispose();
     barkMaterial.dispose();
-    for (const m of foliageMeshes) {
-      if (m instanceof THREE.InstancedMesh || m instanceof THREE.Mesh) {
-        m.geometry.dispose();
-      }
-    }
+    foliage.dispose();
     for (const mat of foliageMaterials) {
       mat.map?.dispose();
       mat.dispose();
@@ -146,9 +144,12 @@ export function generateTreeFromSketch(
   return {
     group,
     barkMesh,
-    foliageMeshes,
+    foliageMeshes: leafLayers.map((layer) => layer.mesh),
     skeleton,
+    leafSpots: foliage.leafSpots,
     setFoliageXRay,
+    setSeason: (next, animate) => foliage.setSeason(next, animate),
+    update: (dt) => foliage.update(dt),
     updateSnowVisibility,
     dispose
   };
@@ -943,7 +944,7 @@ function buildBranchGeometry(
 /**
  * Erzeugt hochperformantes InstancedMesh-Laub für jede Baumart inkl. Wind-Vertex-Shader.
  */
-function buildFoliageMeshes(
+function buildLeafLayers(
   skeleton: TreeSkeleton,
   envelope: VolumeEnvelope,
   cfg: SpeciesConfig,
@@ -952,8 +953,8 @@ function buildFoliageMeshes(
   snowUniform: SnowUniform | undefined,
   foliageStyle: FoliageStyle,
   outMaterials: THREE.MeshStandardMaterial[]
-): THREE.Object3D[] {
-  const meshes: THREE.Object3D[] = [];
+): LeafLayer[] {
+  const layers: LeafLayer[] = [];
   const isRealistic = foliageStyle === 'realistic';
 
   // 1. Luftige Laubcluster bevorzugt an den äußeren Zweigspitzen, damit das Innere & Äste sichtbar bleiben
@@ -962,10 +963,8 @@ function buildFoliageMeshes(
     pos: THREE.Vector3;
     scale: THREE.Vector3;
     rot: THREE.Euler;
-    color: THREE.Color;
+    tint: LeafTint;
   }> = [];
-
-  const colorPalette = cfg.foliageColors.map((hex) => new THREE.Color(hex));
 
   // Bestimmen, welche Segmente echte äußere Zweigenden sind (keine dicken tragenden Hauptäste)
   const parentPositions = new Set<string>();
@@ -1087,18 +1086,19 @@ function buildFoliageMeshes(
         );
       }
 
-      const baseCol = colorPalette[Math.floor(rng() * colorPalette.length)].clone();
+      const paletteIndex = Math.floor(rng() * cfg.foliageColors.length);
       // Oben leicht heller (Mond-/Sonnenlicht), innen tieferes Waldgrün
       const heightRatio = THREE.MathUtils.clamp(
         (pos.y - envelope.minY) / Math.max(0.5, envelope.height),
         0,
         1
       );
-      baseCol.offsetHSL(
-        randRange(rng, -0.025, 0.025),
-        randRange(rng, -0.04, 0.06),
-        (heightRatio - 0.45) * (isRealistic ? 0.16 : 0.12)
-      );
+      const tint: LeafTint = {
+        paletteIndex,
+        hue: randRange(rng, -0.025, 0.025),
+        saturation: randRange(rng, -0.04, 0.06),
+        lightness: (heightRatio - 0.45) * (isRealistic ? 0.16 : 0.12)
+      };
 
       // Bei Kiefer/Tanne: Nadelbüschel sauber in Ast-Wuchsrichtung nach außen fächern!
       const rot =
@@ -1124,7 +1124,7 @@ function buildFoliageMeshes(
         pos,
         scale,
         rot,
-        color: baseCol
+        tint
       });
     }
   }
@@ -1142,7 +1142,7 @@ function buildFoliageMeshes(
         pos: topNode.position.clone().add(new THREE.Vector3(0, 0.12, 0)),
         scale: isRealistic ? new THREE.Vector3(0.62, 0.84, 0.68) : new THREE.Vector3(0.52, 0.72, 0.58),
         rot: new THREE.Euler(-0.82, a, 0),
-        color: colorPalette[1].clone()
+        tint: { paletteIndex: 1, hue: 0, saturation: 0, lightness: 0 }
       });
     }
   }
@@ -1170,29 +1170,12 @@ function buildFoliageMeshes(
     );
     outMaterials.push(mat);
 
-    const inst = new THREE.InstancedMesh(geom, mat, clusterTransforms.length);
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    inst.name = 'TreeFoliage';
-
-    const dummy = new THREE.Object3D();
-    for (let i = 0; i < clusterTransforms.length; i++) {
-      const tr = clusterTransforms[i];
-      dummy.position.copy(tr.pos);
-      dummy.rotation.copy(tr.rot);
-      dummy.scale.copy(tr.scale);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-      inst.setColorAt(i, tr.color);
-    }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    meshes.push(inst);
+    layers.push(createLeafLayer('TreeFoliage', geom, mat, shuffled(clusterTransforms, 8191), false));
   }
 
   // 2. Spezielle hängende Zweigvorhänge für die Trauerweide!
   if (cfg.growthStyle === 'willow') {
-    const curtainMesh = buildWillowCurtains(
+    const curtains = buildWillowCurtains(
       skeleton,
       cfg,
       rng,
@@ -1201,10 +1184,35 @@ function buildFoliageMeshes(
       foliageStyle,
       outMaterials
     );
-    if (curtainMesh) meshes.push(curtainMesh);
+    if (curtains) layers.push(curtains);
   }
 
-  return meshes;
+  return layers;
+}
+
+function createLeafLayer(
+  name: string,
+  geom: THREE.BufferGeometry,
+  mat: THREE.Material,
+  clusters: Array<{ pos: THREE.Vector3; scale: THREE.Vector3; rot: THREE.Euler; tint: LeafTint }>,
+  isHanging: boolean
+): LeafLayer {
+  const mesh = new THREE.InstancedMesh(geom, mat, clusters.length);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = name;
+  // Die Farben trägt die Jahreszeit ein
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(clusters.length * 3), 3);
+
+  const dummy = new THREE.Object3D();
+  clusters.forEach(({ pos, scale, rot }, i) => {
+    dummy.position.copy(pos);
+    dummy.rotation.copy(rot);
+    dummy.scale.copy(scale);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+  });
+  return { mesh, tints: clusters.map((c) => c.tint), isHanging };
 }
 
 function buildWillowCurtains(
@@ -1215,7 +1223,7 @@ function buildWillowCurtains(
   snowUniform: SnowUniform | undefined,
   foliageStyle: FoliageStyle,
   outMaterials: THREE.MeshStandardMaterial[]
-): THREE.InstancedMesh | null {
+): LeafLayer | null {
   const outerSegments = skeleton.segments.filter((s) => !s.isTrunk && s.depth >= 2 && s.end.y > 2.1);
   if (outerSegments.length === 0) return null;
 
@@ -1239,8 +1247,7 @@ function buildWillowCurtains(
   );
   outMaterials.push(mat);
 
-  const strands: Array<{ pos: THREE.Vector3; len: number; width: number; color: THREE.Color }> = [];
-  const palette = cfg.foliageColors.map((h) => new THREE.Color(h));
+  const strands: Array<{ pos: THREE.Vector3; len: number; width: number; tint: LeafTint }> = [];
 
   for (const seg of outerSegments) {
     if (rng() > (isRealistic ? 0.78 : 0.65)) continue;
@@ -1251,35 +1258,32 @@ function buildWillowCurtains(
       anchor.z += randRange(rng, -0.2, 0.2);
       const maxLen = Math.max(0.8, anchor.y - 0.55);
       const len = Math.min(maxLen, randRange(rng, 1.3, 2.7));
-      const col = palette[Math.floor(rng() * palette.length)].clone();
-      col.offsetHSL(randRange(rng, -0.02, 0.02), 0.04, randRange(rng, -0.05, 0.08));
+      const tint: LeafTint = {
+        paletteIndex: Math.floor(rng() * cfg.foliageColors.length),
+        hue: randRange(rng, -0.02, 0.02),
+        saturation: 0.04,
+        lightness: randRange(rng, -0.05, 0.08)
+      };
       strands.push({
         pos: anchor,
         len,
         width: isRealistic ? randRange(rng, 0.85, 1.25) : randRange(rng, 0.65, 1.15),
-        color: col
+        tint
       });
     }
   }
 
-  const inst = new THREE.InstancedMesh(frondGeom, mat, strands.length);
-  inst.castShadow = true;
-  inst.receiveShadow = true;
-  inst.name = 'WillowCurtains';
-
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < strands.length; i++) {
-    const st = strands[i];
-    dummy.position.copy(st.pos);
-    dummy.rotation.set(randRange(rng, -0.08, 0.08), rng() * Math.PI * 2, randRange(rng, -0.08, 0.08));
-    dummy.scale.set(st.width, st.len, st.width);
-    dummy.updateMatrix();
-    inst.setMatrixAt(i, dummy.matrix);
-    inst.setColorAt(i, st.color);
-  }
-  inst.instanceMatrix.needsUpdate = true;
-  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-  return inst;
+  const clusters = strands.map(({ pos, len, width, tint }) => ({
+    pos,
+    scale: new THREE.Vector3(width, len, width),
+    rot: new THREE.Euler(
+      randRange(rng, -0.08, 0.08),
+      rng() * Math.PI * 2,
+      randRange(rng, -0.08, 0.08)
+    ),
+    tint
+  }));
+  return createLeafLayer('WillowCurtains', frondGeom, mat, shuffled(clusters, 8193), true);
 }
 
 function createOrganicLeafPuffGeometry(irregularity: number): THREE.BufferGeometry {
@@ -1421,7 +1425,8 @@ function createWindFoliageMaterial(
           vec4 wPos = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           float phase = wPos.x * 0.65 + wPos.z * 0.55 + wPos.y * 0.35;
           float flutter = sin(uTime * 2.2 - phase) * 0.65 + sin(uTime * 4.1 - phase * 1.7) * 0.35;
-          float amp = (0.055 + uGust * 0.095) * uWindStrength * uFlex;
+          // Am Ansatz fest, damit sich kahle Zweige nicht vom Ast lösen
+          float amp = (0.055 + uGust * 0.095) * uWindStrength * uFlex * smoothstep(0.0, 0.25, length(position));
           transformed.x += uWindDir.x * flutter * amp;
           transformed.z += uWindDir.y * flutter * amp;
           transformed.y += cos(uTime * 1.8 - phase) * amp * 0.35;

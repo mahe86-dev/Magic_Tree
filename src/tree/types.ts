@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export type TreeSpeciesId = 'oak' | 'willow' | 'pine' | 'birch';
 export type FoliageStyle = 'abstract' | 'realistic';
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 
 export interface Point2D {
   x: number;
@@ -59,7 +60,12 @@ export interface GeneratedTree {
   barkMesh: THREE.Mesh;
   foliageMeshes: THREE.Object3D[];
   skeleton: TreeSkeleton;
+  /** Stellen in der Krone, von denen Blätter und Blüten herabfallen können */
+  leafSpots: THREE.Vector3[];
   setFoliageXRay(enabled: boolean): void;
+  /** Färbt das Laub um und lässt es sprießen bzw. fallen; `animate` = sanfter Übergang über `update` */
+  setSeason(season: Season, animate: boolean): void;
+  update(dt: number): void;
   updateSnowVisibility?(snowAmount: number): void;
   dispose(): void;
 }

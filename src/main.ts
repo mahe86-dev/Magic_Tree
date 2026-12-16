@@ -51,6 +51,7 @@ import { GroundClearing } from './environment/GroundClearing';
 import { MIST_SPHERE_RADIUS, MistSystem } from './environment/MistSystem';
 import { RAINBOW_SPHERE_RADIUS, RainbowSystem } from './environment/RainbowSystem';
 import { SkySystem } from './environment/SkySystem';
+import { ShedLeaves } from './environment/ShedLeaves';
 import type { SnowUniform } from './environment/snowShader';
 import { StormCloudSystem } from './environment/StormCloudSystem';
 import { WeatherSystem } from './environment/WeatherSystem';
@@ -61,7 +62,13 @@ import { createDefaultClearingStonePayloads } from './objects/plugins/StonePlugi
 import type { PlacementPayload } from './objects/types';
 import { createPresetSketch, SPECIES_CONFIGS } from './tree/species';
 import { generateTreeFromSketch } from './tree/TreeGenerator';
-import type { FoliageStyle, GeneratedTree, TreeSketchData, TreeSpeciesId } from './tree/types';
+import type {
+  FoliageStyle,
+  GeneratedTree,
+  Season,
+  TreeSketchData,
+  TreeSpeciesId
+} from './tree/types';
 import { createFpsDisplay } from './ui/fpsDisplay';
 import { HudController } from './ui/HudController';
 import { ObjectToolbar } from './ui/ObjectToolbar';
@@ -98,6 +105,12 @@ const WEATHER_LABELS: Record<WeatherType, string> = {
   rain: '🌧️ Regen',
   snow: '❄️ Schneefall'
 };
+const SEASON_LABELS: Record<Season, string> = {
+  spring: '🌸 Frühling',
+  summer: '🌻 Sommer',
+  autumn: '🍂 Herbst',
+  winter: '⛄ Winter'
+};
 const BODY_LABELS: Record<SkyBodyType, string> = { sun: 'Sonne', moon: 'Mond' };
 
 function bootstrap(): void {
@@ -127,6 +140,7 @@ function bootstrap(): void {
   const weatherSystem = new WeatherSystem(sceneManager.scene, (x, z) =>
     groundClearing.getHeightAt(x, z)
   );
+  const shedLeaves = new ShedLeaves(sceneManager.scene, (x, z) => groundClearing.getHeightAt(x, z));
   sceneManager.setGroundHeightProvider((x, z) => groundClearing.getHeightAt(x, z));
 
   let currentTree: GeneratedTree | null = null;
@@ -200,6 +214,7 @@ function bootstrap(): void {
       });
     }
     groundClearing.updateStoneFootprints(footprints);
+    shedLeaves.setFootprints(footprints);
   };
 
   const syncAudioContext = (): void => {
@@ -337,8 +352,16 @@ function bootstrap(): void {
     } else {
       auroraSystem.setNightMode(skySystem.isNightLike());
     }
-    weatherSystem.setWeather(state.sky.weather ?? 'none');
-    groundClearing.setSnowTarget(state.sky.weather === 'snow');
+    applyWeatherAndSeason();
+  };
+
+  const applyWeatherAndSeason = (): void => {
+    const { weather, season } = state.sky;
+    weatherSystem.setWeather(weather);
+    groundClearing.setSeason(season);
+    groundClearing.setSnowTarget(weather === 'snow' || season === 'winter');
+    currentTree?.setSeason(season, true);
+    shedLeaves.setSeason(season);
     syncAudioContext();
   };
 
@@ -355,7 +378,8 @@ function bootstrap(): void {
       seed,
       wind,
       snowUniform,
-      state.foliageStyle
+      state.foliageStyle,
+      state.sky.season
     );
     if (previousTree) {
       sceneManager.scene.remove(previousTree.group);
@@ -363,6 +387,7 @@ function bootstrap(): void {
     }
     treeSketch = sketch;
     sceneManager.scene.add(currentTree.group);
+    shedLeaves.setTree(currentTree, state.sky.season);
 
     currentTree.setFoliageXRay(state.mode === 'edit' && state.editTab === 'objects');
     editOverlay.setSkeleton(currentTree.skeleton);
@@ -397,7 +422,11 @@ function bootstrap(): void {
   const syncEditCameraAndVisuals = (): void => {
     if (state.mode === 'edit') {
       const angle = state.editTab === 'tree' ? 0 : state.editAngleDeg;
-      sceneManager.enterEditMode(angle, state.editTab === 'sky');
+      const isSky = state.editTab === 'sky';
+      sceneManager.enterEditMode(
+        angle,
+        isSky && state.skyCategory === 'season' ? 'landscape' : isSky ? 'sky' : 'tree'
+      );
       currentTree?.setFoliageXRay(state.editTab === 'objects');
     } else {
       sceneManager.exitEditMode();
@@ -884,6 +913,7 @@ function bootstrap(): void {
       ) {
         state.skyTool = 'rainbow';
       }
+      syncEditCameraAndVisuals();
       state.emit();
     },
 
@@ -919,11 +949,17 @@ function bootstrap(): void {
     onSelectWeather(weather: WeatherType) {
       const previousWeather = state.sky.weather;
       state.sky.weather = weather;
-      weatherSystem.setWeather(weather);
-      groundClearing.setSnowTarget(weather === 'snow');
-      syncAudioContext();
+      applyWeatherAndSeason();
       commitStep('sky', WEATHER_LABELS[weather], WEATHER_LABELS[previousWeather]);
       hud.showToast(WEATHER_LABELS[weather]);
+    },
+
+    onSelectSeason(season: Season) {
+      const previousSeason = state.sky.season;
+      state.sky.season = season;
+      applyWeatherAndSeason();
+      commitStep('sky', SEASON_LABELS[season], SEASON_LABELS[previousSeason]);
+      hud.showToast(SEASON_LABELS[season]);
     },
 
     onClearClouds() {
@@ -1133,6 +1169,8 @@ function bootstrap(): void {
     weatherSystem.update(dt, wind.elapsed, wind);
     groundClearing.update(dt);
     currentTree?.updateSnowVisibility?.(snowUniform.value);
+    currentTree?.update(dt);
+    shedLeaves.update(dt, wind, snowUniform.value);
     objectManager.update(dt, wind.elapsed);
     audioEngine.update(dt, wind.elapsed);
     sceneManager.update(dt);

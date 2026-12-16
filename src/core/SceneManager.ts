@@ -9,6 +9,9 @@ export interface CameraTargetState {
   fov: number;
 }
 
+/** Blick im Edit-Modus: auf den Baum, hoch in den Himmel oder auf Baum und Boden */
+export type EditView = 'tree' | 'sky' | 'landscape';
+
 /**
  * Verwaltet WebGL-Renderer, Szene, Kamera, OrbitControls sowie die weiche
  * Überblendung zwischen freier 3D-Ansicht und der 2D-Projektions-Kamera im Edit Mode.
@@ -23,7 +26,7 @@ export class SceneManager {
 
   private isEditCamera = false;
   private editAngleRad = 0;
-  private editZoomForSky = false;
+  private editView: EditView = 'tree';
   private transitionActive = false;
   private desiredPos = new THREE.Vector3(0, 5.2, 16.5);
   private desiredTarget = new THREE.Vector3(0, 4.3, 0);
@@ -83,19 +86,19 @@ export class SceneManager {
     this.getGroundHeight = fn;
   }
 
-  public enterEditMode(angleDeg: number, forSky: boolean): void {
+  public enterEditMode(angleDeg: number, view: EditView): void {
     if (!this.isEditCamera) {
       this.savedViewPos.copy(this.camera.position);
       this.savedViewTarget.copy(this.controls.target);
     }
     this.isEditCamera = true;
     this.controls.enabled = false;
-    this.updateEditCamera(angleDeg, forSky);
+    this.updateEditCamera(angleDeg, view);
   }
 
-  public updateEditCamera(angleDeg: number, forSky: boolean): void {
+  public updateEditCamera(angleDeg: number, view: EditView): void {
     this.editAngleRad = THREE.MathUtils.degToRad(angleDeg);
-    this.editZoomForSky = forSky;
+    this.editView = view;
     if (!this.isEditCamera) return;
 
     // Im 2D-Edit-Mode nutzen wir ein schmaleres FOV (weniger Perspektiv-Verzerrung = saubere 2D-Projektion).
@@ -103,7 +106,7 @@ export class SceneManager {
     const aspect = this.camera.aspect || 1;
     const portraitBoost = aspect < 0.85 ? 1.32 : aspect < 1.1 ? 1.12 : 1.0;
 
-    if (forSky) {
+    if (view === 'sky') {
       // Weiter Blick nach oben in den Himmel, damit Wolken & Sonne/Mond bis hoch über den Baum malbar sind
       const dist = 24 * portraitBoost;
       this.desiredFov = 64;
@@ -111,6 +114,17 @@ export class SceneManager {
       this.desiredPos.set(
         Math.sin(this.editAngleRad) * dist,
         3.6,
+        Math.cos(this.editAngleRad) * dist
+      );
+    } else if (view === 'landscape') {
+      // Baum und Waldboden sollen oberhalb des Werkzeug-Docks zu sehen sein. Hier wird nichts
+      // gezeichnet, deshalb darf die Kamera nah heran: Von weiter weg nimmt der Dunst die Farben.
+      const dist = aspect < 0.85 ? 26.5 : 24;
+      this.desiredFov = 40;
+      this.desiredTarget.set(0, 2.3, 0);
+      this.desiredPos.set(
+        Math.sin(this.editAngleRad) * dist,
+        5,
         Math.cos(this.editAngleRad) * dist
       );
     } else {
@@ -140,7 +154,7 @@ export class SceneManager {
   }
 
   public isSkyEditView(): boolean {
-    return this.isEditCamera && this.editZoomForSky;
+    return this.isEditCamera && this.editView === 'sky';
   }
 
   public resize(): void {
@@ -160,7 +174,7 @@ export class SceneManager {
     this.postProcessing.resize(width, height, pixelRatio);
 
     if (this.isEditCamera) {
-      this.updateEditCamera(THREE.MathUtils.radToDeg(this.editAngleRad), this.editZoomForSky);
+      this.updateEditCamera(THREE.MathUtils.radToDeg(this.editAngleRad), this.editView);
     }
   }
 

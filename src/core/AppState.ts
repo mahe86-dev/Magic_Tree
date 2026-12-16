@@ -1,4 +1,4 @@
-import type { FoliageStyle, TreeSpeciesId, TreeSketchData } from '../tree/types';
+import type { FoliageStyle, Season, TreeSpeciesId, TreeSketchData } from '../tree/types';
 import { parseSerializedScene } from './sceneValidation';
 
 export type AppMode = 'view' | 'edit';
@@ -7,7 +7,7 @@ export type TreeBrushMode = 'canopy' | 'trunk';
 export type SkyBodyType = 'moon' | 'sun';
 export type SkyMood = 'moonlit' | 'twilight' | 'dawn' | 'day';
 export type SkyTool = 'celestial' | 'clouds' | 'storm' | 'mist' | 'rainbow' | 'aurora' | 'erase';
-export type SkyCategory = 'celestial' | 'mood' | 'weather' | 'clouds' | 'effects';
+export type SkyCategory = 'celestial' | 'season' | 'mood' | 'weather' | 'clouds' | 'effects';
 export type AuroraPaletteId = 'emerald' | 'violet' | 'ice' | 'rose';
 export type WeatherType = 'none' | 'rain' | 'snow';
 export type BaukastenFilterCategory = 'all' | 'animals' | 'mushrooms' | 'plants' | 'stones' | 'magic';
@@ -42,6 +42,7 @@ export interface AuroraStrokeData {
 export interface SkyStateData {
   body: SkyBodyType;
   mood: SkyMood;
+  season: Season;
   azimuth: number; // Radians around Y axis
   elevation: number; // Radians above horizon (0.08..1.5)
   clouds: CloudStrokeData[];
@@ -128,6 +129,7 @@ export class AppState {
   public sky: SkyStateData = {
     body: 'sun',
     mood: 'day',
+    season: 'summer',
     azimuth: -0.45,
     elevation: 0.56,
     clouds: [],

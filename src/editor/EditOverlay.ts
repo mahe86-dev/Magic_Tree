@@ -27,6 +27,10 @@ export interface EditOverlayCallbacks {
   getSelectionMark: () => SelectionMark | null;
 }
 
+/** Jahreszeit, Tageszeit und Wetter werden nur ausgewählt, nicht gezeichnet */
+const canDrawInSky = (state: AppStateSnapshot): boolean =>
+  !['season', 'mood', 'weather'].includes(state.skyCategory);
+
 /**
  * 2D-HTML5-Zeichen-Overlay für Maus & Touchscreen im Edit Mode.
  * Zeigt je nach Tab die Baum-Skizze, das projizierte 2D-Astskelett oder Himmels-Führungen an.
@@ -322,6 +326,7 @@ export class EditOverlay {
   }
 
   private renderSkyEditMode(ctx: CanvasRenderingContext2D, state: AppStateSnapshot): void {
+    if (!canDrawInSky(state)) return;
     ctx.save();
     if (state.skyTool === 'erase') {
       if (state.skyCategory === 'clouds' || state.skyCategory === 'effects') {
@@ -642,7 +647,7 @@ export class EditOverlay {
       } else if (state.editTab === 'objects') {
         this.callbacks.onObjectStrokeComplete(state.activeObjectTool, screenStroke);
       } else if (state.editTab === 'sky') {
-        if (state.skyCategory === 'mood' || state.skyCategory === 'weather') return;
+        if (!canDrawInSky(state)) return;
         if (state.skyTool === 'celestial') {
           this.callbacks.onSkyCelestialDrag(screenStroke[screenStroke.length - 1], true);
         } else if (state.skyTool === 'clouds') {

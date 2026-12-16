@@ -13,7 +13,7 @@ import type {
 import { AURORA_PALETTE_LIST } from '../environment/AuroraSystem';
 import type { ObjectRegistry } from '../objects/ObjectRegistry';
 import { SPECIES_CONFIGS, SPECIES_LIST } from '../tree/species';
-import type { FoliageStyle, TreeSpeciesId } from '../tree/types';
+import type { FoliageStyle, Season, TreeSpeciesId } from '../tree/types';
 
 export interface HudActions {
   onToggleMode: (mode: 'view' | 'edit') => void;
@@ -35,6 +35,7 @@ export interface HudActions {
   onSelectSkyBody: (body: SkyBodyType) => void;
   onSelectSkyMood: (mood: SkyMood) => void;
   onSelectWeather: (weather: WeatherType) => void;
+  onSelectSeason: (season: Season) => void;
   onSelectAuroraPalette: (palette: AuroraPaletteId) => void;
   onClearClouds: () => void;
   onClearStormClouds: () => void;
@@ -57,6 +58,13 @@ const MOOD_OPTIONS: Array<{ id: SkyMood; label: string; icon: string }> = [
   { id: 'day', label: 'Märchen-Tag', icon: '☀️' }
 ];
 
+const SEASON_OPTIONS: Array<{ id: Season; label: string; icon: string }> = [
+  { id: 'spring', label: 'Frühling', icon: '🌸' },
+  { id: 'summer', label: 'Sommer', icon: '🌻' },
+  { id: 'autumn', label: 'Herbst', icon: '🍂' },
+  { id: 'winter', label: 'Winter', icon: '⛄' }
+];
+
 const WEATHER_OPTIONS: Array<{ id: WeatherType; label: string; icon: string }> = [
   { id: 'none', label: 'Klar', icon: '✨' },
   { id: 'rain', label: 'Regen', icon: '🌧️' },
@@ -65,6 +73,7 @@ const WEATHER_OPTIONS: Array<{ id: WeatherType; label: string; icon: string }> =
 
 const SKY_CATEGORY_OPTIONS: Array<{ id: SkyCategory; label: string }> = [
   { id: 'celestial', label: '☀️ Himmelskörper' },
+  { id: 'season', label: '🍂 Jahreszeit' },
   { id: 'mood', label: '🌅 Tageszeit' },
   { id: 'weather', label: '🌧️ Wetter' },
   { id: 'clouds', label: '☁️ Bewölkung' },
@@ -98,6 +107,7 @@ export function getHudLayoutKey(state: AppStateSnapshot): string {
     { ...rest, ...live },
     sky.body,
     sky.mood,
+    sky.season,
     sky.weather,
     objectCount > 0,
     activeCategoryCount > 0
@@ -836,7 +846,7 @@ export class HudController {
   }
 
   private populateSkyDock(dock: HTMLElement, state: AppStateSnapshot): void {
-    // Zeile 1: Klare 5 Himmel-Kategorien (analog zum Baukasten)
+    // Zeile 1: Klare Himmel-Kategorien (analog zum Baukasten)
     const catRow = this.createScrollRow('category-tabs', 'sky-categories');
     for (const cat of SKY_CATEGORY_OPTIONS) {
       const pill = document.createElement('button');
@@ -874,6 +884,16 @@ export class HudController {
           () => this.actions.onSelectSkyTool('celestial')
         )
       );
+    } else if (state.skyCategory === 'season') {
+      for (const s of SEASON_OPTIONS) {
+        mainGroup.appendChild(
+          this.createBtn(
+            `${s.icon} ${s.label}`,
+            state.sky.season === s.id ? 'active' : '',
+            () => this.actions.onSelectSeason(s.id)
+          )
+        );
+      }
     } else if (state.skyCategory === 'mood') {
       for (const m of MOOD_OPTIONS) {
         mainGroup.appendChild(
@@ -1023,11 +1043,16 @@ export class HudController {
       const plugin = this.registry.get(state.activeObjectTool);
       return plugin ? `${plugin.icon} ${plugin.hint}` : 'Wähle ein Element aus dem Baukasten.';
     }
+    if (state.skyCategory === 'season') {
+      return 'Wähle die Jahreszeit — Laub, Boden und Schnee verwandeln sich passend zu deiner Baumart.';
+    }
     if (state.skyCategory === 'mood') {
       return 'Wähle die Tageszeit und Lichtstimmung für deine Märchen-Szene.';
     }
     if (state.skyCategory === 'weather') {
-      return 'Aktiviere Regen oder Schnee (bei Schnee überzieht sich die Landschaft sanft mit Weiß).';
+      return state.sky.season === 'winter'
+        ? 'Aktiviere Regen oder Schneefall — im Winter bleibt der Schnee am Boden immer liegen.'
+        : 'Aktiviere Regen oder Schnee (bei Schnee überzieht sich die Landschaft sanft mit Weiß).';
     }
     if (state.skyTool === 'erase') {
       return 'Tippe am Himmel auf eine der markierten Linien, um Wolke, Nebel, Regenbogen oder Nordlicht zu entfernen.';

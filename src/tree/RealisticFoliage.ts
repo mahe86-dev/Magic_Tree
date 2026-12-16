@@ -170,6 +170,30 @@ function createWillowLeafBladeGeometry(width = 0.085, length = 0.34): THREE.Buff
   return geom;
 }
 
+/** Einzelnes Blatt (bzw. Blütenblatt), das flach auf dem Boden liegen kann; Mittelpunkt im Ursprung */
+export function createShedLeafGeometry(shape: TreeSpeciesId | 'petal'): THREE.BufferGeometry {
+  let geom: THREE.BufferGeometry;
+  let length: number;
+  if (shape === 'petal') {
+    length = 0.16;
+    geom = new THREE.CircleGeometry(length / 2, 6);
+    geom.scale(0.8, 1, 1);
+    geom.translate(0, length / 2, 0);
+  } else if (shape === 'birch') {
+    length = 0.22;
+    geom = createBirchLeafBladeGeometry(0.19, length);
+  } else if (shape === 'willow') {
+    length = 0.3;
+    geom = createWillowLeafBladeGeometry(0.11, length);
+  } else {
+    length = 0.28;
+    geom = createOakLeafBladeGeometry(0.2, length);
+  }
+  geom.translate(0, -length / 2, 0);
+  geom.rotateX(-Math.PI / 2);
+  return geom;
+}
+
 /**
  * Erzeugt ein echtes 3D-Laubzweig-Büschel aus räumlich gefächerten Einzelblättern
  * für Eiche (15 Blätter, voluminös), Birke (17 Blätter, luftig-voll) oder Weide (11 Blätter).

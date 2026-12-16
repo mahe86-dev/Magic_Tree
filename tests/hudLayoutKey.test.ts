@@ -29,6 +29,7 @@ describe('HUD-Neuaufbau', () => {
       (s) => s.setSkyTool('aurora'),
       (s) => s.setAuroraPalette('rose'),
       (s) => (s.sky.mood = 'dawn'),
+      (s) => (s.sky.season = 'autumn'),
       (s) => (s.sky.body = 'moon'),
       (s) => (s.sky.weather = 'rain'),
       (s) => (s.canUndo = true),

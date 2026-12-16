@@ -1,3 +1,4 @@
+import { SEASONS } from '../tree/seasons';
 import { SPECIES_CONFIGS } from '../tree/species';
 import type { Point2D, TreeSketchData, TreeSpeciesId } from '../tree/types';
 import type {
@@ -97,6 +98,8 @@ function readSky(raw: unknown): SkyStateData {
   return {
     body: oneOf(sky.body, ['moon', 'sun'] as const, 'sun'),
     mood: oneOf(sky.mood, MOODS, 'day'),
+    // Ältere Szenen kennen noch keine Jahreszeit: Sie sahen immer nach Sommer aus
+    season: oneOf(sky.season, SEASONS, 'summer'),
     azimuth: num(sky.azimuth, -0.45),
     elevation: clamp(num(sky.elevation, 0.56), 0.08, 1.5),
     clouds: readSkyStrokes(sky.clouds, 'cloud'),

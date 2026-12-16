@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
+import type { Season } from '../tree/types';
 import { createRng, fbm2D, randRange } from '../utils/rng';
+import { createFootprintTest } from './footprints';
 import { applyTopSnowShader, type SnowUniform } from './snowShader';
 
 export interface StoneFootprint {
@@ -23,6 +25,15 @@ interface GrassBladeRecord {
   scaleZ: number;
 }
 
+/** Färbung von Waldboden und Gras; der Sommer ist der unveränderte Grundzustand */
+const SEASON_TINTS: Record<Season, { ground: THREE.Color; grass: THREE.Color }> = {
+  spring: { ground: new THREE.Color(1.25, 1.22, 0.95), grass: new THREE.Color(0x4f9248) },
+  summer: { ground: new THREE.Color(1, 1, 1), grass: new THREE.Color(0x3b6c40) },
+  // Die Halme sind einzeln grün eingefärbt; erst kräftiges Rot macht daraus Strohgelb
+  autumn: { ground: new THREE.Color(3, 1.3, 0.7), grass: new THREE.Color(1.5, 0.5, 0.3) },
+  winter: { ground: new THREE.Color(1.15, 1.02, 0.98), grass: new THREE.Color(1.2, 0.42, 0.6) }
+};
+
 /**
  * Erzeugt eine sanft gewölbte, moosige Märchenwald-Lichtung unter dem Baum
  * inkl. wiegender Grasbüschel (InstancedMesh), die unter platzierten Steinen sauber ausgeblendet werden.
@@ -33,6 +44,9 @@ export class GroundClearing {
   private readonly snowUniform: SnowUniform;
   private targetSnow = 0;
   private grassMesh: THREE.InstancedMesh | null = null;
+  private readonly groundColor: THREE.Color;
+  private readonly grassColor = new THREE.Color();
+  private season: Season = 'summer';
   private readonly grassBlades: GrassBladeRecord[] = [];
 
   constructor(scene: THREE.Scene, wind: WindSystem, snowUniform: SnowUniform = { value: 0 }) {
@@ -92,6 +106,7 @@ export class GroundClearing {
       cacheTag: 'ground_snow'
     });
 
+    this.groundColor = groundMat.color;
     this.groundMesh = new THREE.Mesh(plane, groundMat);
     this.groundMesh.receiveShadow = true;
     this.groundMesh.name = 'GroundMesh';
@@ -107,7 +122,17 @@ export class GroundClearing {
     this.targetSnow = snowing ? 1 : 0;
   }
 
+  public setSeason(season: Season): void {
+    this.season = season;
+  }
+
   public update(dt: number): void {
+    // Gleitet unabhängig von der Bildrate in die Farben der Jahreszeit
+    const tint = SEASON_TINTS[this.season];
+    const blend = 1 - Math.exp(-dt * 1.8);
+    this.groundColor.lerp(tint.ground, blend);
+    this.grassColor.lerp(tint.grass, blend);
+
     // Sanftes Anschneien / Abtauen der gesamten Landschaft & des Baums über ~2.5 Sekunden
     const rate = this.targetSnow > this.snowUniform.value ? 0.45 : 0.75;
     const diff = this.targetSnow - this.snowUniform.value;
@@ -133,10 +158,12 @@ export class GroundClearing {
     bladeGeom.translate(0, 0.26, 0);
 
     const grassMat = new THREE.MeshStandardMaterial({
-      color: 0x3b6c40,
       roughness: 0.85,
       metalness: 0.0
     });
+
+    // Das Material teilt sich die Farbe, damit `update` sie ohne Umweg ändern kann
+    grassMat.color = this.grassColor.copy(SEASON_TINTS.summer.grass);
 
     const snowU = this.snowUniform;
     grassMat.onBeforeCompile = (shader) => {
@@ -243,36 +270,11 @@ export class GroundClearing {
   public updateStoneFootprints(footprints: StoneFootprint[]): void {
     if (!this.grassMesh) return;
     const dummy = new THREE.Object3D();
-
-    // Rotierte Ellipsen-Parameter pro Stein vorberechnen
-    const prepared = footprints.map((fp) => {
-      const cos = Math.cos(-fp.rotY);
-      const sin = Math.sin(-fp.rotY);
-      // Sicherheitszuschlag (1.24x + 0.1m), damit auch bei asymmetrischen Steinformen kein Halm durch die Flanken ragt
-      const rx = Math.max(0.24, fp.radiusX * 1.24 + 0.1);
-      const rz = Math.max(0.24, fp.radiusZ * 1.24 + 0.1);
-      return { x: fp.x, z: fp.z, cos, sin, invRx: 1 / rx, invRz: 1 / rz };
-    });
+    const isCovered = createFootprintTest(footprints);
 
     for (let i = 0; i < this.grassBlades.length; i++) {
       const b = this.grassBlades[i];
-      let underStone = false;
-
-      for (let j = 0; j < prepared.length; j++) {
-        const p = prepared[j];
-        const dx = b.x - p.x;
-        const dz = b.z - p.z;
-        const lx = dx * p.cos - dz * p.sin;
-        const lz = dx * p.sin + dz * p.cos;
-        const nx = lx * p.invRx;
-        const nz = lz * p.invRz;
-        if (nx * nx + nz * nz <= 1.0) {
-          underStone = true;
-          break;
-        }
-      }
-
-      if (underStone) {
+      if (isCovered(b.x, b.z)) {
         dummy.position.set(b.x, b.y - 4, b.z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(0, 0, 0);

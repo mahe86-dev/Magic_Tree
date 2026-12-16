@@ -13,6 +13,7 @@ const validScene = () => ({
   sky: {
     body: 'moon',
     mood: 'moonlit',
+    season: 'autumn',
     azimuth: 0.4,
     elevation: 0.8,
     clouds: createDefaultClouds(),
@@ -51,6 +52,7 @@ describe('Prüfung gespeicherter Szenen', () => {
       soundVolume: null,
       sky: {
         mood: 'lila',
+        season: 'karneval',
         weather: 7,
         elevation: null,
         clouds: [{ points: [] }, 'x', { points: [{ azimuth: 1 }, { azimuth: 0, elevation: 0.3 }] }],
@@ -63,6 +65,7 @@ describe('Prüfung gespeicherter Szenen', () => {
     expect(scene.soundVolume).toBe(0.15);
     expect(scene.sky).toMatchObject({
       mood: 'day',
+      season: 'summer',
       weather: 'none',
       elevation: 0.56,
       clouds: [],
@@ -70,6 +73,12 @@ describe('Prüfung gespeicherter Szenen', () => {
       auroras: []
     });
     expect(scene.objects).toHaveLength(1);
+  });
+
+  it('zeigt Szenen aus der Zeit vor den Jahreszeiten weiter im Sommer', () => {
+    const old = validScene();
+    const { season: _season, ...sky } = old.sky;
+    expect(parseSerializedScene({ ...old, sky })!.sky.season).toBe('summer');
   });
 
   it('begrenzt absurde Skizzen, sodass daraus immer ein Baum wachsen kann', () => {
