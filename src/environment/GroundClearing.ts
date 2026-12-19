@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
 import type { Season } from '../tree/types';
-import { createRng, fbm2D, randRange } from '../utils/rng';
-import { createFootprintTest } from './footprints';
+import { fbm2D } from '../utils/rng';
+import { GrassField, grassDensityAt, type ShortGrassSpot } from './GrassField';
 import { applyTopSnowShader, type SnowUniform } from './snowShader';
 
 export interface StoneFootprint {
@@ -13,26 +13,19 @@ export interface StoneFootprint {
   rotY: number;
 }
 
-interface GrassBladeRecord {
-  x: number;
-  y: number;
-  z: number;
-  rotX: number;
-  rotY: number;
-  rotZ: number;
-  scaleX: number;
-  scaleY: number;
-  scaleZ: number;
-}
-
-/** Färbung von Waldboden und Gras; der Sommer ist der unveränderte Grundzustand */
-const SEASON_TINTS: Record<Season, { ground: THREE.Color; grass: THREE.Color }> = {
-  spring: { ground: new THREE.Color(1.25, 1.22, 0.95), grass: new THREE.Color(0x4f9248) },
-  summer: { ground: new THREE.Color(1, 1, 1), grass: new THREE.Color(0x3b6c40) },
-  // Die Halme sind einzeln grün eingefärbt; erst kräftiges Rot macht daraus Strohgelb
-  autumn: { ground: new THREE.Color(3, 1.3, 0.7), grass: new THREE.Color(1.5, 0.5, 0.3) },
-  winter: { ground: new THREE.Color(1.15, 1.02, 0.98), grass: new THREE.Color(1.2, 0.42, 0.6) }
+/** Färbung des Waldbodens; der Sommer ist der unveränderte Grundzustand */
+const SEASON_TINTS: Record<Season, THREE.Color> = {
+  spring: new THREE.Color(1.25, 1.22, 0.95),
+  summer: new THREE.Color(1, 1, 1),
+  // Der Boden ist dunkelgrün eingefärbt; erst kräftiges Rot macht daraus Herbstbraun
+  autumn: new THREE.Color(3, 1.3, 0.7),
+  winter: new THREE.Color(1.15, 1.02, 0.98)
 };
+
+const CENTER_COLOR = new THREE.Color(0x2d4f34);
+const MOSS_COLOR = new THREE.Color(0x3f6b3c);
+const OUTER_COLOR = new THREE.Color(0x182b24);
+const LUSH_COLOR = new THREE.Color(0x568a45);
 
 /**
  * Erzeugt eine sanft gewölbte, moosige Märchenwald-Lichtung unter dem Baum
@@ -43,48 +36,27 @@ export class GroundClearing {
   public readonly groundMesh: THREE.Mesh;
   private readonly snowUniform: SnowUniform;
   private targetSnow = 0;
-  private grassMesh: THREE.InstancedMesh | null = null;
+  private readonly grass: GrassField;
   private readonly groundColor: THREE.Color;
-  private readonly grassColor = new THREE.Color();
   private season: Season = 'summer';
-  private readonly grassBlades: GrassBladeRecord[] = [];
 
   constructor(scene: THREE.Scene, wind: WindSystem, snowUniform: SnowUniform = { value: 0 }) {
     this.group.name = 'GroundClearing';
     this.snowUniform = snowUniform;
 
     // 1. Organischer Waldboden-Hügel mit Vertex-Colors (moosiges Grün -> tiefes Waldgrün)
-    const radius = 58;
-    const geom = new THREE.CircleGeometry(radius, 72, 0, Math.PI * 2);
-    // Wir nutzen eine Plane/Ring-Unterteilung für sanfte Hügelhöhe
-    geom.dispose();
-
     const plane = new THREE.PlaneGeometry(120, 120, 88, 88);
     plane.rotateX(-Math.PI / 2);
 
     const pos = plane.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const cCenter = new THREE.Color(0x2d4f34);
-    const cMoss = new THREE.Color(0x3f6b3c);
-    const cOuter = new THREE.Color(0x182b24);
     const tempColor = new THREE.Color();
 
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
-      const dist = Math.hypot(x, z);
-
-      // Sanfter Hügel direkt unter dem Baum, danach leichte Waldboden-Wellen
-      const mound = Math.exp(-(dist * dist) / 22) * 0.65;
-      const hillRing = Math.sin(dist * 0.14) * 0.28 * THREE.MathUtils.smoothstep(dist, 5, 22);
-      const noise = (fbm2D(x * 0.12 + 10, z * 0.12 + 10, 3) - 0.5) * 0.9;
-      const y = mound + hillRing + noise * THREE.MathUtils.smoothstep(dist, 1.2, 9);
-
-      pos.setY(i, y - 0.55);
-
-      const mossNoise = fbm2D(x * 0.25 + 31, z * 0.25 + 17, 2);
-      tempColor.copy(cCenter).lerp(cMoss, mossNoise * 0.85);
-      tempColor.lerp(cOuter, THREE.MathUtils.smoothstep(dist, 6, 36));
+      pos.setY(i, this.getHeightAt(x, z));
+      this.getColorAt(x, z, tempColor);
 
       colors[i * 3] = tempColor.r;
       colors[i * 3 + 1] = tempColor.g;
@@ -112,8 +84,15 @@ export class GroundClearing {
     this.groundMesh.name = 'GroundMesh';
     this.group.add(this.groundMesh);
 
-    // 2. Wiegender Gras-/Farn-Ring rund um den Baum (InstancedMesh + Wind-Shader)
-    this.addGrassTufts(wind);
+    // 2. Wiegende Grasbüschel rund um den Baum
+    this.grass = new GrassField({
+      wind,
+      snow: this.snowUniform,
+      groundTint: this.groundColor,
+      getHeightAt: (x, z) => this.getHeightAt(x, z),
+      getGroundColorAt: (x, z, target) => this.getColorAt(x, z, target)
+    });
+    this.group.add(this.grass.mesh);
 
     scene.add(this.group);
   }
@@ -128,17 +107,16 @@ export class GroundClearing {
 
   /** Springt ohne Übergang in den Zielzustand, etwa nach dem Öffnen eines anderen Baums */
   public settle(): void {
-    this.groundColor.copy(SEASON_TINTS[this.season].ground);
-    this.grassColor.copy(SEASON_TINTS[this.season].grass);
+    this.groundColor.copy(SEASON_TINTS[this.season]);
+    this.grass.settle(this.season);
     this.snowUniform.value = this.targetSnow;
   }
 
   public update(dt: number): void {
     // Gleitet unabhängig von der Bildrate in die Farben der Jahreszeit
-    const tint = SEASON_TINTS[this.season];
     const blend = 1 - Math.exp(-dt * 1.8);
-    this.groundColor.lerp(tint.ground, blend);
-    this.grassColor.lerp(tint.grass, blend);
+    this.groundColor.lerp(SEASON_TINTS[this.season], blend);
+    this.grass.update(this.season, blend);
 
     // Sanftes Anschneien / Abtauen der gesamten Landschaft & des Baums über ~2.5 Sekunden
     const rate = this.targetSnow > this.snowUniform.value ? 0.45 : 0.75;
@@ -154,146 +132,28 @@ export class GroundClearing {
 
   public getHeightAt(x: number, z: number): number {
     const dist = Math.hypot(x, z);
+    // Sanfter Hügel direkt unter dem Baum, danach leichte Waldboden-Wellen
     const mound = Math.exp(-(dist * dist) / 22) * 0.65;
     const hillRing = Math.sin(dist * 0.14) * 0.28 * THREE.MathUtils.smoothstep(dist, 5, 22);
     const noise = (fbm2D(x * 0.12 + 10, z * 0.12 + 10, 3) - 0.5) * 0.9;
     return mound + hillRing + noise * THREE.MathUtils.smoothstep(dist, 1.2, 9) - 0.55;
   }
 
-  private addGrassTufts(wind: WindSystem): void {
-    const bladeGeom = new THREE.ConeGeometry(0.065, 0.52, 4, 2);
-    bladeGeom.translate(0, 0.26, 0);
-
-    const grassMat = new THREE.MeshStandardMaterial({
-      roughness: 0.85,
-      metalness: 0.0
-    });
-
-    // Das Material teilt sich die Farbe, damit `update` sie ohne Umweg ändern kann
-    grassMat.color = this.grassColor.copy(SEASON_TINTS.summer.grass);
-
-    const snowU = this.snowUniform;
-    grassMat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = wind.uniforms.uTime;
-      shader.uniforms.uWindStrength = wind.uniforms.uWindStrength;
-      shader.uniforms.uWindDir = wind.uniforms.uWindDir;
-      shader.uniforms.uSnowAmount = snowU;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          /* glsl */ `
-          #include <common>
-          uniform float uTime;
-          uniform float uWindStrength;
-          uniform vec2 uWindDir;
-          varying float vBladeTip;
-        `
-        )
-        .replace(
-          '#include <begin_vertex>',
-          /* glsl */ `
-          #include <begin_vertex>
-          float tipFactor = clamp(position.y / 0.52, 0.0, 1.0);
-          vBladeTip = tipFactor;
-          vec4 instWorld = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-          float sway = sin(uTime * 2.2 + instWorld.x * 0.7 + instWorld.z * 0.7) * 0.16 * uWindStrength;
-          transformed.x += uWindDir.x * sway * tipFactor * tipFactor;
-          transformed.z += uWindDir.y * sway * tipFactor * tipFactor;
-        `
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          /* glsl */ `
-          #include <common>
-          uniform float uSnowAmount;
-          varying float vBladeTip;
-        `
-        )
-        .replace(
-          '#include <color_fragment>',
-          /* glsl */ `
-          #include <color_fragment>
-          if (uSnowAmount > 0.005) {
-            float frost = clamp(uSnowAmount * (0.35 + vBladeTip * 0.55), 0.0, 0.82);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.84, 0.91, 0.97), frost);
-          }
-        `
-        );
-    };
-
-    const count = 420;
-    const inst = new THREE.InstancedMesh(bladeGeom, grassMat, count);
-    inst.receiveShadow = true;
-
-    const rng = createRng(777);
-    const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-
-    for (let i = 0; i < count; i++) {
-      const r = randRange(rng, 1.15, 13.5);
-      const angle = rng() * Math.PI * 2;
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
-      const y = this.getHeightAt(x, z);
-
-      const rotX = randRange(rng, -0.18, 0.18);
-      const rotY = rng() * Math.PI * 2;
-      const rotZ = randRange(rng, -0.18, 0.18);
-      const s = randRange(rng, 0.65, 1.55);
-      const scaleY = s * randRange(rng, 0.85, 1.35);
-
-      this.grassBlades.push({
-        x,
-        y: y - 0.02,
-        z,
-        rotX,
-        rotY,
-        rotZ,
-        scaleX: s,
-        scaleY,
-        scaleZ: s
-      });
-
-      dummy.position.set(x, y - 0.02, z);
-      dummy.rotation.set(rotX, rotY, rotZ);
-      dummy.scale.set(s, scaleY, s);
-      dummy.updateMatrix();
-      inst.setMatrixAt(i, dummy.matrix);
-
-      color.setHSL(randRange(rng, 0.28, 0.37), randRange(rng, 0.34, 0.5), randRange(rng, 0.24, 0.4));
-      inst.setColorAt(i, color);
-    }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    this.grassMesh = inst;
-    this.group.add(inst);
+  /** Moosiges Grün unter dem Baum, heller wo Gras wächst, nach außen hin tiefes Waldgrün */
+  private getColorAt(x: number, z: number, target: THREE.Color): THREE.Color {
+    const mossNoise = fbm2D(x * 0.25 + 31, z * 0.25 + 17, 2);
+    return target
+      .copy(CENTER_COLOR)
+      .lerp(MOSS_COLOR, mossNoise * 0.85)
+      .lerp(OUTER_COLOR, THREE.MathUtils.smoothstep(Math.hypot(x, z), 6, 36))
+      .lerp(LUSH_COLOR, grassDensityAt(x, z) * 0.5);
   }
 
   /**
-   * Blendet alle Grashalme aus, die unter oder direkt am Rand eines platzierten Steins liegen
-   * (und stellt sie wieder her, falls der Stein später gelöscht wird).
+   * Blendet alle Grasbüschel aus, die unter oder direkt am Rand eines platzierten Steins liegen,
+   * und kürzt sie neben kleinen Objekten (wächst nach, falls das Objekt später gelöscht wird).
    */
-  public updateStoneFootprints(footprints: StoneFootprint[]): void {
-    if (!this.grassMesh) return;
-    const dummy = new THREE.Object3D();
-    const isCovered = createFootprintTest(footprints);
-
-    for (let i = 0; i < this.grassBlades.length; i++) {
-      const b = this.grassBlades[i];
-      if (isCovered(b.x, b.z)) {
-        dummy.position.set(b.x, b.y - 4, b.z);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(0, 0, 0);
-      } else {
-        dummy.position.set(b.x, b.y, b.z);
-        dummy.rotation.set(b.rotX, b.rotY, b.rotZ);
-        dummy.scale.set(b.scaleX, b.scaleY, b.scaleZ);
-      }
-      dummy.updateMatrix();
-      this.grassMesh.setMatrixAt(i, dummy.matrix);
-    }
-
-    this.grassMesh.instanceMatrix.needsUpdate = true;
+  public updateStoneFootprints(footprints: StoneFootprint[], shortGrass: ShortGrassSpot[] = []): void {
+    this.grass.updateFootprints(footprints, shortGrass);
   }
 }

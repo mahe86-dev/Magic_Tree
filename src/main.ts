@@ -59,6 +59,7 @@ import { ShedLeaves } from './environment/ShedLeaves';
 import type { SnowUniform } from './environment/snowShader';
 import { StormCloudSystem } from './environment/StormCloudSystem';
 import { WeatherSystem } from './environment/WeatherSystem';
+import { getShortGrassSpots } from './objects/grassClearance';
 import { readScale } from './objects/objectPose';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
@@ -205,7 +206,7 @@ function bootstrap(): void {
     return objectManager.getCountByCategory(state.objectCategory);
   };
 
-  const syncGrassWithStones = (): void => {
+  const syncGrassWithObjects = (): void => {
     const stones = objectManager.getInstancesByCategory('stones');
     const footprints = stones.map((inst) => {
       const scale = readScale(inst.data) ?? 1;
@@ -230,7 +231,10 @@ function bootstrap(): void {
         rotY: 0
       });
     }
-    groundClearing.updateStoneFootprints(footprints);
+    groundClearing.updateStoneFootprints(
+      footprints,
+      getShortGrassSpots(objectManager.getAll(), (x, z) => groundClearing.getHeightAt(x, z))
+    );
     shedLeaves.setFootprints(footprints);
   };
 
@@ -246,7 +250,7 @@ function bootstrap(): void {
 
   /** Nach jeder Änderung an den Objekten: Gras, Geräusche und Zähler nachziehen */
   const updateObjectMeta = (): void => {
-    syncGrassWithStones();
+    syncGrassWithObjects();
     syncAudioContext();
     state.objectCount = objectManager.getCount();
     state.activeCategoryCount = computeCategoryCount();
