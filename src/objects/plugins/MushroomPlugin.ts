@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
+import { settleBesideSpot } from '../groundFollow';
 import { readClusterTurn, turnAroundSpot, type ClusterTurn } from '../objectPose';
 import type {
   ObjectSceneContext,
@@ -138,7 +139,7 @@ function buildGroundMushroomInstance(
   seed: number,
   spots: SerializedGroundMushroomSpot[],
   turn: ClusterTurn,
-  snowUniform?: SnowUniform
+  { snowUniform, getGroundHeight }: ObjectSceneContext
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
 
@@ -240,6 +241,7 @@ function buildGroundMushroomInstance(
           mGroup.add(dot);
         }
         turnAroundSpot(mGroup, s, turn);
+        settleBesideSpot(mGroup, s, getGroundHeight);
         group.add(mGroup);
       }
     }
@@ -282,6 +284,7 @@ function buildGroundMushroomInstance(
         mesh.scale.setScalar(scale);
         mesh.castShadow = true;
         turnAroundSpot(mesh, s, turn);
+        settleBesideSpot(mesh, s, getGroundHeight);
         group.add(mesh);
       }
     }
@@ -327,6 +330,7 @@ function buildGroundMushroomInstance(
         mGroup.add(cap);
 
         turnAroundSpot(mGroup, s, turn);
+        settleBesideSpot(mGroup, s, getGroundHeight);
         group.add(mGroup);
       }
     }
@@ -398,7 +402,7 @@ function makeMushroomPlugin(
           });
         }
       }
-      return buildGroundMushroomInstance(instId, id, variety, seed, thinned, {}, ctx.snowUniform);
+      return buildGroundMushroomInstance(instId, id, variety, seed, thinned, {}, ctx);
     },
 
     createFromData(
@@ -415,7 +419,7 @@ function makeMushroomPlugin(
         seed,
         spots,
         readClusterTurn(data),
-        ctx.snowUniform
+        ctx
       );
     },
 

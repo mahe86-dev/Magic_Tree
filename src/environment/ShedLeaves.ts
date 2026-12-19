@@ -6,11 +6,14 @@ import type { Season, TreeSkeleton, TreeSpeciesId } from '../tree/types';
 import { createRng, randRange } from '../utils/rng';
 import type { StoneFootprint } from './GroundClearing';
 import { createFootprintTest } from './footprints';
+import type { TerrainRegion } from './TerrainMap';
 
 const MAX_FALLING = 40;
 const MAX_ON_GROUND = 420;
 const LITTER_FADE_SECONDS = 2.4;
 const SHRINK_SECONDS = 0.7;
+/** Knapp über dem Boden, sonst flimmern beide Flächen ineinander */
+const LITTER_LIFT = 0.025;
 
 export interface SheddingTree {
   leafSpots: THREE.Vector3[];
@@ -97,6 +100,18 @@ export class ShedLeaves {
     if (this.litterLook) this.layLitter();
   }
 
+  /** Nimmt das liegende Laub mit, während der Boden geformt wird; genau ausgerichtet wird es danach. */
+  public followGround({ minX, maxX, minZ, maxZ }: TerrainRegion): void {
+    const matrices = this.litterMesh.instanceMatrix.array as Float32Array;
+    for (let o = 0; o < this.litterTotal * 16; o += 16) {
+      const x = matrices[o + 12];
+      const z = matrices[o + 14];
+      if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
+      matrices[o + 13] = this.getGroundHeight(x, z) + LITTER_LIFT;
+    }
+    this.litterMesh.instanceMatrix.needsUpdate = true;
+  }
+
   /** Springt ohne Übergang in den Zielzustand, etwa nach dem Öffnen eines anderen Baums */
   public settle(snowAmount: number): void {
     this.layLitter();
@@ -170,7 +185,7 @@ export class ShedLeaves {
       color.offsetHSL(randRange(rng, -0.02, 0.02), 0, isLeaf ? randRange(rng, -0.09, 0.02) : 0);
       if (isCovered(x, z)) continue;
 
-      this.dummy.position.set(x, this.getGroundHeight(x, z) + 0.025, z);
+      this.dummy.position.set(x, this.getGroundHeight(x, z) + LITTER_LIFT, z);
       slope.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, this.getGroundNormal(x, z));
       turn.setFromEuler(flat.set(tilt[0], tilt[1], tilt[2]));
       this.dummy.quaternion.copy(slope).multiply(turn);

@@ -420,7 +420,8 @@ describe('Jahreszeit im Verlauf', () => {
       treeSketch: sketch,
       draftSketch: sketch,
       sky: { ...copySky(new AppState().sky), season },
-      objects: []
+      objects: [],
+      terrain: ''
     });
     const history = new SceneHistory(scene('summer'));
     expect(history.record({ area: 'sky', done: 'Herbst', undone: 'Sommer' }, scene('autumn'))).toBe(true);

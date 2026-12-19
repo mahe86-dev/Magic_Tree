@@ -5,6 +5,7 @@ import { createRng, fbm2D, randRange } from '../utils/rng';
 import { createFootprintTest } from './footprints';
 import type { StoneFootprint } from './GroundClearing';
 import type { SnowUniform } from './snowShader';
+import type { TerrainRegion } from './TerrainMap';
 
 /** Farbe der Halmspitzen; die Farbvielfalt der einzelnen Büschel wird daraufmultipliziert */
 const SEASON_BLADES: Record<Season, THREE.Color> = {
@@ -18,6 +19,8 @@ const TUFT_COUNT = 1800;
 const BLADES_PER_TUFT = 7;
 const INNER_RADIUS = 1.35;
 const OUTER_RADIUS = 20;
+/** So tief stecken die Büschel im Boden, damit am Hang kein Halm in der Luft beginnt */
+const ROOT_DEPTH = 0.03;
 /** Höhe von Büscheln, die neben kleinen Tieren und Blumen stehen */
 const SHORT_GRASS = 0.45;
 
@@ -45,6 +48,8 @@ export interface GrassFieldOptions {
   groundTint: THREE.Color;
   getHeightAt: (x: number, z: number) => number;
   getGroundColorAt: (x: number, z: number, target: THREE.Color) => THREE.Color;
+  /** Wie viel nackte Erde zu sehen ist (0–1); an steilen Hängen hält sich kein Gras */
+  getBareness: (x: number, z: number) => number;
 }
 
 /** Ein Büschel aus schmalen, nach außen gebogenen Halmen (je 3 Dreiecke) */
@@ -100,8 +105,11 @@ export class GrassField {
   private readonly bladeColor = new THREE.Color().copy(SEASON_BLADES.summer);
   /** Lage aller Büschel, unabhängig davon, ob gerade ein Stein darauf liegt */
   private readonly restMatrices: Float32Array;
+  /** Wie hoch jedes Büschel gerade steht: 0 = verschwunden, 1 = ungestört */
+  private readonly sizeByObjects = new Float32Array(TUFT_COUNT).fill(1);
+  private readonly sizeBySlope = new Float32Array(TUFT_COUNT).fill(1);
 
-  constructor(options: GrassFieldOptions) {
+  constructor(private readonly options: GrassFieldOptions) {
     const geom = createTuftGeometry();
     // Gleiche Oberfläche wie der Waldboden, sonst wären die Halme am Fuß als Kante zu sehen
     const mat = new THREE.MeshStandardMaterial({
@@ -135,19 +143,41 @@ export class GrassField {
    */
   public updateFootprints(footprints: StoneFootprint[], shortSpots: ShortGrassSpot[] = []): void {
     const isCovered = createFootprintTest(footprints);
-    const matrices = this.mesh.instanceMatrix.array as Float32Array;
-    matrices.set(this.restMatrices);
     for (let i = 0; i < TUFT_COUNT; i++) {
-      const o = i * 16;
-      // Nur die Achsen ändern: Das Büschel schrumpft an Ort und Stelle
-      const x = matrices[o + 12];
-      const z = matrices[o + 14];
-      if (isCovered(x, z)) matrices.fill(0, o, o + 12);
-      else if (shortSpots.some((s) => (s.x - x) ** 2 + (s.z - z) ** 2 < s.radius ** 2)) {
-        for (let k = o; k < o + 12; k++) matrices[k] *= SHORT_GRASS;
-      }
+      const x = this.restMatrices[i * 16 + 12];
+      const z = this.restMatrices[i * 16 + 14];
+      const isShort = shortSpots.some((s) => (s.x - x) ** 2 + (s.z - z) ** 2 < s.radius ** 2);
+      this.sizeByObjects[i] = isCovered(x, z) ? 0 : isShort ? SHORT_GRASS : 1;
+      this.writeTuft(i);
     }
     this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Der Boden hat sich geändert: Büschel mitnehmen, an steilen Hängen ausdünnen, Fußfarbe angleichen */
+  public followGround(region: TerrainRegion): void {
+    const { getHeightAt, getGroundColorAt, getBareness } = this.options;
+    const roots = this.mesh.geometry.getAttribute('aGround') as THREE.InstancedBufferAttribute;
+    const color = new THREE.Color();
+    for (let i = 0; i < TUFT_COUNT; i++) {
+      const x = this.restMatrices[i * 16 + 12];
+      const z = this.restMatrices[i * 16 + 14];
+      if (x < region.minX || x > region.maxX || z < region.minZ || z > region.maxZ) continue;
+      this.restMatrices[i * 16 + 13] = getHeightAt(x, z) - ROOT_DEPTH;
+      this.sizeBySlope[i] = 1 - getBareness(x, z);
+      getGroundColorAt(x, z, color).toArray(roots.array, i * 3);
+      this.writeTuft(i);
+    }
+    roots.needsUpdate = true;
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private writeTuft(i: number): void {
+    const matrices = this.mesh.instanceMatrix.array as Float32Array;
+    const size = this.sizeByObjects[i] * this.sizeBySlope[i];
+    const o = i * 16;
+    // Nur die Achsen verkleinern: Das Büschel schrumpft an Ort und Stelle
+    for (let k = o; k < o + 12; k++) matrices[k] = this.restMatrices[k] * size;
+    matrices[o + 13] = this.restMatrices[o + 13];
   }
 
   private plant({ getHeightAt, getGroundColorAt }: GrassFieldOptions): void {
@@ -169,7 +199,7 @@ export class GrassField {
       const trunkFade = THREE.MathUtils.smoothstep(r, 1.2, 4.5);
       const size = (0.62 + trunkFade * 0.38) * (0.65 + density * 0.6) * randRange(rng, 0.8, 1.2);
 
-      dummy.position.set(x, getHeightAt(x, z) - 0.03, z);
+      dummy.position.set(x, getHeightAt(x, z) - ROOT_DEPTH, z);
       dummy.rotation.set(
         randRange(rng, -0.12, 0.12),
         rng() * Math.PI * 2,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
 import { createRng, randRange } from '../../utils/rng';
+import { getHeightOnStroke } from '../groundFollow';
 import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
@@ -578,7 +579,7 @@ export const MolePlugin: SceneObjectPlugin = {
       seed,
       {
         x: pt.x,
-        y: pt.y,
+        y: getHeightOnStroke('mole', pt, ctx.getGroundHeight, { moundRadius }),
         z: pt.z,
         facingY,
         moundRadius

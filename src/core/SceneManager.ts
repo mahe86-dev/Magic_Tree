@@ -9,8 +9,8 @@ export interface CameraTargetState {
   fov: number;
 }
 
-/** Blick im Edit-Modus: auf den Baum, hoch in den Himmel oder auf Baum und Boden */
-export type EditView = 'tree' | 'sky' | 'landscape';
+/** Blick im Edit-Modus: auf den Baum, hoch in den Himmel, auf Baum und Boden oder von oben aufs Gelände */
+export type EditView = 'tree' | 'sky' | 'landscape' | 'terrain';
 
 /** Fester Blick für die Vorschaubilder, damit alle Bäume in der Galerie gleich groß wirken */
 const PORTRAIT_POSITION = new THREE.Vector3(2.6, 5, 17);
@@ -132,6 +132,18 @@ export class SceneManager {
         5,
         Math.cos(this.editAngleRad) * dist
       );
+    } else if (view === 'terrain') {
+      // Schräg von oben, damit auch Mulden und der Boden hinter dem Baum zu erreichen sind
+      const dist = 27 * portraitBoost;
+      const elevation = THREE.MathUtils.degToRad(47);
+      const front = new THREE.Vector3(Math.sin(this.editAngleRad), 0, Math.cos(this.editAngleRad));
+      this.desiredFov = 40;
+      // Unten verdeckt das Werkzeug-Dock den Boden: Der Baum rückt dafür etwas nach oben
+      this.desiredTarget.copy(front).multiplyScalar(aspect < 0.85 ? 3.2 : 1.6);
+      this.desiredPos
+        .copy(this.desiredTarget)
+        .addScaledVector(front, Math.cos(elevation) * dist)
+        .setY(Math.sin(elevation) * dist);
     } else {
       const dist = 29 * portraitBoost;
       this.desiredFov = 24;

@@ -15,6 +15,8 @@ export interface SceneSnapshot {
   draftSketch: TreeSketchData;
   sky: SkyStateData;
   objects: SerializedPlacedObject[];
+  /** Geformter Boden (siehe `TerrainMap.encode`) */
+  terrain: string;
 }
 
 /** Beschreibt einen Schritt so, wie er nach „Wiederholen“ bzw. „Rückgängig“ gemeldet wird. */
@@ -31,7 +33,7 @@ const isSame = (a: unknown, b: unknown): boolean =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Gemeinsamer Verlauf für Baum, Objekte und Himmel auf Basis ganzer Schnappschüsse.
+ * Gemeinsamer Verlauf für Baum, Objekte, Gelände und Himmel auf Basis ganzer Schnappschüsse.
  * Kennt die 3D-Szene nicht: Er liefert nur den Stand, der wiederhergestellt werden soll.
  */
 export class SceneHistory {
@@ -100,6 +102,7 @@ export function copySky(sky: SkyStateData): SkyStateData {
 export interface SceneDiff {
   tree: boolean;
   objects: boolean;
+  terrain: boolean;
   sky: boolean;
   clouds: boolean;
   stormClouds: boolean;
@@ -117,6 +120,7 @@ export function diffScenes(from: SceneSnapshot, to: SceneSnapshot): SceneDiff {
       from.treeSeed !== to.treeSeed ||
       !isSame(from.treeSketch, to.treeSketch),
     objects: !isSame(from.objects, to.objects),
+    terrain: from.terrain !== to.terrain,
     sky: !isSame(from.sky, to.sky),
     clouds: !isSame(from.sky.clouds, to.sky.clouds),
     stormClouds: !isSame(from.sky.stormClouds, to.sky.stormClouds),

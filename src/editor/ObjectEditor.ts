@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {
   applyPose,
   clampScale,
-  getAttachedGroups,
   getPoseMatrix,
   MAX_OBJECT_SCALE,
   MIN_OBJECT_SCALE,
@@ -11,7 +10,9 @@ import {
   type ObjectPose,
   type SurfaceSnap
 } from '../objects/objectPose';
+import { getStandHeight, getStandRadius } from '../objects/groundFollow';
 import type { SceneObjectManager } from '../objects/ObjectRegistry';
+import { findPlantsOnStone } from '../objects/stonePlants';
 import type { SurfaceSpot } from '../objects/treeAttachment';
 import type { PlacedObjectInstance, SceneObjectPlugin } from '../objects/types';
 import type { TreeSkeleton } from '../tree/types';
@@ -374,25 +375,10 @@ export class ObjectEditor {
 
   /** Moos und Efeu sollen auf ihrem Stein bleiben, statt ohne ihn in der Luft zu hängen. */
   private attachPlantsOn(stone: PlacedObjectInstance): void {
-    const reach = this.bounds.radius + 0.2;
-    const isOnStone = (p: SurfaceSpot): boolean => {
-      const point = new THREE.Vector3(p.x, p.y, p.z);
-      if (point.distanceTo(this.bounds.center) > reach * 1.75) return false;
-      const normal = new THREE.Vector3(p.nx, p.ny, p.nz).normalize();
-      raycaster.set(point.addScaledVector(normal, 0.15), normal.negate());
-      raycaster.near = 0;
-      raycaster.far = 0.3;
-      return raycaster.intersectObject(stone.object3D, true).length > 0;
-    };
-    for (const inst of this.host.objects.getAll()) {
-      if (inst.pluginId !== 'moss' && inst.pluginId !== 'ivy') continue;
-      const isMoving = getAttachedGroups(inst.data).map(
-        (group) => group.filter(isOnStone).length > group.length / 2
-      );
-      if (!isMoving.includes(true)) continue;
-      this.edit!.attached.push({ id: inst.id, isMoving });
+    for (const { plant, isOnStone } of findPlantsOnStone(stone.object3D, this.host.objects.getAll())) {
+      this.edit!.attached.push({ id: plant.id, isMoving: isOnStone });
       // Teilweise mitwandernde Pflanzen rücken erst beim Loslassen nach
-      if (!isMoving.includes(false)) this.addPart(inst.object3D);
+      if (!isOnStone.includes(false)) this.addPart(plant.object3D);
     }
   }
 
@@ -477,7 +463,8 @@ export class ObjectEditor {
       );
       const center = this.castRay(pt).ray.intersectPlane(plane, new THREE.Vector3());
       if (!center) return null;
-      center.y = THREE.MathUtils.clamp(center.y, 0.6, 14);
+      const lowest = this.host.getGroundHeight(center.x, center.z) + 0.6;
+      center.y = THREE.MathUtils.clamp(center.y, lowest, 14);
       return { ...from, center };
     }
 
@@ -489,20 +476,24 @@ export class ObjectEditor {
       const surface = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
       return { ...from, center: hit.point.clone(), surface };
     }
-    return { ...from, center: this.placeOnGround(hit.point, from.center), surface: UP.clone() };
+    return { ...from, center: this.placeOnGround(inst, hit.point, from.center), surface: UP.clone() };
   }
 
-  private placeOnGround(point: THREE.Vector3, old: THREE.Vector3): THREE.Vector3 {
-    const { getGroundHeight } = this.host;
+  private placeOnGround(
+    inst: PlacedObjectInstance,
+    point: THREE.Vector3,
+    old: THREE.Vector3
+  ): THREE.Vector3 {
     const center = new THREE.Vector3(point.x, 0, point.z).clampLength(0, MAX_GROUND_DISTANCE);
     this.keepOutOfTrunk(center);
-    center.y = getGroundHeight(center.x, center.z) + this.getLift(old);
+    // Steine stecken etwas im Boden, Pilze stehen knapp darüber: Dieser Versatz bleibt erhalten
+    const lift = THREE.MathUtils.clamp(old.y - this.getStandHeight(inst, old), -0.1, 0.1);
+    center.y = this.getStandHeight(inst, center) + lift;
     return center;
   }
 
-  /** Steine stecken etwas im Boden, Pilze stehen knapp darüber: Dieser Versatz bleibt erhalten. */
-  private getLift(point: THREE.Vector3): number {
-    return THREE.MathUtils.clamp(point.y - this.host.getGroundHeight(point.x, point.z), -0.1, 0.1);
+  private getStandHeight({ pluginId, data }: PlacedObjectInstance, { x, z }: THREE.Vector3): number {
+    return getStandHeight(this.host.getGroundHeight, x, z, getStandRadius(pluginId, data));
   }
 
   private keepOutOfTrunk(point: THREE.Vector3): void {
@@ -593,7 +584,7 @@ export class ObjectEditor {
     }
     for (const side of [1, -1]) {
       const beside = from.center.clone().addScaledVector(right, gap * side);
-      const center = this.placeOnGround(beside, from.center);
+      const center = this.placeOnGround(inst, beside, from.center);
       if (center.distanceTo(from.center) > gap * 0.6) return { ...from, center };
     }
     return null;

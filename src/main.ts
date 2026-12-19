@@ -12,6 +12,7 @@ import {
   type SkyCategory,
   type SkyMood,
   type SkyStateData,
+  type TerrainBrushSize,
   type WeatherType
 } from './core/AppState';
 import {
@@ -22,7 +23,7 @@ import {
   SceneHistory,
   type SceneSnapshot
 } from './core/History';
-import { SceneManager } from './core/SceneManager';
+import { SceneManager, type EditView } from './core/SceneManager';
 import { parseSerializedScene } from './core/sceneValidation';
 import { loadSoundVolume, openStorage, saveSoundVolume } from './core/storage';
 import { cleanTreeName, MAX_NAME_LENGTH, MAX_TREES, TreeLibrary } from './core/TreeLibrary';
@@ -44,6 +45,7 @@ import {
   SKY_ELEMENT_LABELS,
   type SkyElementKind
 } from './editor/skyEraser';
+import { TerrainEditor } from './editor/TerrainEditor';
 import { AURORA_SPHERE_RADIUS, AuroraSystem } from './environment/AuroraSystem';
 import {
   CELESTIAL_SPHERE_RADIUS,
@@ -58,8 +60,10 @@ import { SkySystem } from './environment/SkySystem';
 import { ShedLeaves } from './environment/ShedLeaves';
 import type { SnowUniform } from './environment/snowShader';
 import { StormCloudSystem } from './environment/StormCloudSystem';
+import { findGroundContacts, type TerrainTool } from './environment/TerrainMap';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { getShortGrassSpots } from './objects/grassClearance';
+import { getStandHeight, GroundFollower } from './objects/groundFollow';
 import { readScale } from './objects/objectPose';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
@@ -100,7 +104,19 @@ const CATEGORY_TOAST_LABELS: Record<BaukastenFilterCategory, string> = {
   stones: 'Alle Steine',
   magic: 'Alle Magie-Effekte'
 };
-const AREA_LABELS: Record<EditTab, string> = { tree: 'Baum', objects: 'Baukasten', sky: 'Himmel' };
+const AREA_LABELS: Record<EditTab, string> = {
+  tree: 'Baum',
+  objects: 'Baukasten',
+  terrain: 'Gelände',
+  sky: 'Himmel'
+};
+const TERRAIN_STEP_LABELS: Record<TerrainTool, string> = {
+  raise: 'Boden angehoben',
+  lower: 'Boden abgesenkt',
+  smooth: 'Boden geglättet'
+};
+/** Pinselradius in Metern */
+const TERRAIN_BRUSH_RADII: Record<TerrainBrushSize, number> = { small: 1.4, medium: 2.6, large: 4.4 };
 const MOOD_LABELS: Record<SkyMood, string> = {
   moonlit: '🌙 Mondnacht',
   dawn: '🌤️ Morgenlicht',
@@ -188,6 +204,7 @@ function bootstrap(): void {
     sky: copySky(state.sky),
     windStrength: state.windStrength,
     objects: objectManager.serialize(),
+    ...(groundClearing.terrain.isFlat ? {} : { terrain: groundClearing.terrain.encode() }),
     stonesManaged: true
   });
 
@@ -263,13 +280,15 @@ function bootstrap(): void {
     treeSketch,
     draftSketch: currentSketch,
     sky: copySky(state.sky),
-    objects: objectManager.serialize()
+    objects: objectManager.serialize(),
+    terrain: groundClearing.terrain.encode()
   });
 
   const syncHud = (): void => {
     state.treeName = library.activeName;
     state.canUndo = history.canUndo;
     state.canRedo = history.canRedo;
+    state.hasTerrain = !groundClearing.terrain.isFlat;
     objectEditor.refresh();
     state.emit();
   };
@@ -303,6 +322,7 @@ function bootstrap(): void {
         changed.stormClouds
       );
     }
+    if (changed.terrain) groundClearing.loadTerrain(target.terrain);
     if (changed.tree) {
       state.species = target.species;
       state.foliageStyle = target.foliageStyle;
@@ -312,7 +332,7 @@ function bootstrap(): void {
     treeSketch = target.treeSketch;
     currentSketch = target.draftSketch;
     editOverlay.setSketch(currentSketch);
-    if (changed.tree || changed.objects) {
+    if (changed.tree || changed.objects || changed.terrain) {
       objectManager.restore(target.objects, changed.tree);
       updateObjectMeta();
     }
@@ -391,6 +411,10 @@ function bootstrap(): void {
     syncAudioContext();
   };
 
+  /** Merkt sich den jetzigen Boden, um die Objekte danach auf den geänderten zu setzen */
+  const createGroundFollower = (): GroundFollower =>
+    new GroundFollower(objectManager, groundClearing, groundClearing.snapshotHeights());
+
   const rebuildTree = (
     species: TreeSpeciesId,
     sketch: TreeSketchData,
@@ -415,9 +439,14 @@ function bootstrap(): void {
     sceneManager.scene.add(currentTree.group);
     shedLeaves.setTree(currentTree, state.sky.season);
 
-    currentTree.setFoliageXRay(state.mode === 'edit' && state.editTab === 'objects');
+    currentTree.setFoliageXRay(hasXRayFoliage());
     editOverlay.setSkeleton(currentTree.skeleton);
+
+    // Unter dem neuen Baum wird der Boden eben; wo der alte stand, kann er jetzt Hügel bekommen
+    const follower = createGroundFollower();
+    groundClearing.setTreeContacts(findGroundContacts(currentTree.skeleton.nodes));
     if (adaptObjects) {
+      follower.apply();
       objectManager.notifyTreeChanged(currentTree.skeleton, previousTree?.skeleton ?? null);
     }
   };
@@ -448,6 +477,7 @@ function bootstrap(): void {
   /** Frische Lichtung mit dem Beispielbaum der Art; die Steine gehören als Grundbild immer dazu. */
   const growNewScene = (species: TreeSpeciesId, sky: SkyStateData): void => {
     objectManager.clear();
+    groundClearing.loadTerrain('');
     spawnDefaultClearingStones();
     state.species = species;
     state.sky = sky;
@@ -468,8 +498,7 @@ function bootstrap(): void {
 
   /** Das Bild des geöffneten Baums veraltet mit jeder Änderung; gebraucht wird es erst, wenn man ihn verlässt. */
   const updatePortrait = (): void => {
-    const isFoliageXRayed = state.mode === 'edit' && state.editTab === 'objects';
-    if (!library.activeId || isFoliageXRayed) return;
+    if (!library.activeId || hasXRayFoliage()) return;
     settleSeason();
     library.setActiveImage(sceneManager.capturePortrait(PORTRAIT_SIZE));
   };
@@ -575,15 +604,21 @@ function bootstrap(): void {
     lasting
   );
 
+  /** Objekte und Boden sollen auch hinter der Krone zu erkennen sein */
+  const hasXRayFoliage = (): boolean =>
+    state.mode === 'edit' && (state.editTab === 'objects' || state.editTab === 'terrain');
+
   const syncEditCameraAndVisuals = (): void => {
     if (state.mode === 'edit') {
       const angle = state.editTab === 'tree' ? 0 : state.editAngleDeg;
-      const isSky = state.editTab === 'sky';
-      sceneManager.enterEditMode(
-        angle,
-        isSky && state.skyCategory === 'season' ? 'landscape' : isSky ? 'sky' : 'tree'
-      );
-      currentTree?.setFoliageXRay(state.editTab === 'objects');
+      const views: Record<EditTab, EditView> = {
+        tree: 'tree',
+        objects: 'tree',
+        terrain: 'terrain',
+        sky: state.skyCategory === 'season' ? 'landscape' : 'sky'
+      };
+      sceneManager.enterEditMode(angle, views[state.editTab]);
+      currentTree?.setFoliageXRay(hasXRayFoliage());
     } else {
       sceneManager.exitEditMode();
       currentTree?.setFoliageXRay(false);
@@ -671,6 +706,16 @@ function bootstrap(): void {
           sceneManager.getEditAngleRad(),
           (x, z) => groundClearing.getHeightAt(x, z)
         );
+        if (payload.stoneShape) {
+          const { position, radiusX, radiusZ } = payload.stoneShape;
+          const standHeight = getStandHeight(
+            (x, z) => groundClearing.getHeightAt(x, z),
+            position.x,
+            position.z,
+            (radiusX + radiusZ) / 2
+          );
+          position.y = standHeight - 0.04;
+        }
       } else if (plugin.placementMode === 'branch-perch' || plugin.placementMode === 'tree-roam') {
         const tap = stroke[Math.floor(stroke.length / 2)];
         payload.perchPoint = mapTapToPerchPoint(
@@ -689,6 +734,8 @@ function bootstrap(): void {
           height,
           sceneManager.getEditAngleRad()
         );
+        const { center } = payload.volumeZone;
+        center.y = Math.max(center.y, groundClearing.getHeightAt(center.x, center.z) + 0.9);
       }
 
       const created = objectManager.spawnFromPlacement(plugin.id, payload);
@@ -874,7 +921,28 @@ function bootstrap(): void {
       else objectEditor.cancel();
     },
 
-    getSelectionMark: () => objectEditor.getMark()
+    getSelectionMark: () => objectEditor.getMark(),
+
+    onTerrainPointer: (phase, pt) => terrainEditor.handlePointer(phase, pt),
+    getTerrainGuide: () => terrainEditor.getGuide(),
+    getTerrainGuideKey: () => terrainEditor.getGuideKey()
+  });
+
+  const terrainEditor = new TerrainEditor({
+    ground: groundClearing,
+    objects: objectManager,
+    getCamera: () => sceneManager.camera,
+    getSize: () => editOverlay.getSize(),
+    getBrush: () => ({
+      tool: state.terrainTool,
+      radius: TERRAIN_BRUSH_RADII[state.terrainBrushSize]
+    }),
+    onSculpt: (region) => shedLeaves.followGround(region),
+    onCommit(tool) {
+      updateObjectMeta();
+      commitStep('terrain', TERRAIN_STEP_LABELS[tool], 'Boden wieder wie vorher');
+    },
+    onMessage: (text) => hud.showToast(text)
   });
 
   const objectEditor: ObjectEditor = new ObjectEditor({
@@ -910,6 +978,7 @@ function bootstrap(): void {
   // HUD-Controller anbinden
   const hud = new HudController(hudRoot, registry, {
     onToggleMode(mode) {
+      terrainEditor.finish();
       state.setMode(mode);
       syncEditCameraAndVisuals();
     },
@@ -920,6 +989,7 @@ function bootstrap(): void {
     },
 
     onSelectEditTab(tab) {
+      terrainEditor.finish();
       state.setEditTab(tab);
       if (tab === 'tree') {
         state.setEditAngleDeg(0);
@@ -933,7 +1003,7 @@ function bootstrap(): void {
       const replace = { value: 'replace', label: 'Jetzigen Baum ersetzen' } as const;
       const choice = await askChoice(
         library.isFull
-          ? `Neue Baumart: ${name}. Alle ${MAX_TREES} Plätze in „Meine Bäume“ sind belegt. Möchtest du deinen jetzigen Baum ersetzen? Er verschwindet samt Objekten und Himmels-Elementen; mit ↩ holst du ihn zurück.`
+          ? `Neue Baumart: ${name}. Alle ${MAX_TREES} Plätze in „Meine Bäume“ sind belegt. Möchtest du deinen jetzigen Baum ersetzen? Er verschwindet samt Objekten, Gelände und Himmels-Elementen; mit ↩ holst du ihn zurück.`
           : `Neue Baumart: ${name}. Möchtest du einen neuen Baum anlegen? „${library.activeName}“ bleibt dann unverändert in „Meine Bäume“.`,
         library.isFull
           ? [replace]
@@ -1050,6 +1120,24 @@ function bootstrap(): void {
       const name = CATEGORY_TOAST_LABELS[state.objectCategory];
       const recorded = commitStep('objects', `${name} entfernt`, `${name} wieder da`);
       showRemovedToast(`${name} entfernt`, recorded);
+    },
+
+    onSelectTerrainTool(tool) {
+      state.setTerrainTool(tool);
+    },
+
+    onSelectTerrainBrushSize(size) {
+      state.setTerrainBrushSize(size);
+    },
+
+    onResetTerrain() {
+      terrainEditor.finish();
+      const follower = createGroundFollower();
+      groundClearing.loadTerrain('');
+      follower.apply();
+      updateObjectMeta();
+      const recorded = commitStep('terrain', 'Boden zurückgesetzt', 'Hügel und Mulden wieder da');
+      showRemovedToast('Boden zurückgesetzt', recorded);
     },
 
     onSelectSkyCategory(category: SkyCategory) {
@@ -1258,6 +1346,7 @@ function bootstrap(): void {
 
     // Alte Objekte zuerst entfernen, damit sie nicht noch an den neuen Baum angepasst werden
     objectManager.clear();
+    groundClearing.loadTerrain(saved.terrain ?? '');
     const savedTreeSketch = saved.sketch ?? createPresetSketch(state.species);
     rebuildTree(state.species, savedTreeSketch, state.treeSeed);
     // Nach dem Baum, sonst bekäme der alte noch das Laub der neuen Jahreszeit
@@ -1333,6 +1422,7 @@ function bootstrap(): void {
     showFps?.(now - lastFrameAt);
     lastFrameAt = now;
     const dt = Math.min(clock.getDelta(), 0.05);
+    terrainEditor.update(dt);
     wind.update(dt);
     skySystem.update(wind.elapsed);
     cloudSystem.update(dt, wind);

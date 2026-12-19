@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
+import { getHeightOnStroke } from '../groundFollow';
 import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
@@ -430,7 +431,12 @@ function makeDeerPlugin(
     movement: 'ground',
     canTurn: true,
 
-    createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
+    createFromPlacement(
+      instId: string,
+      seed: number,
+      payload: PlacementPayload,
+      ctx: ObjectSceneContext
+    ) {
       const hits = payload.surfaceHits ?? [];
       if (hits.length === 0) return null;
 
@@ -451,7 +457,7 @@ function makeDeerPlugin(
 
       return buildDeerInstance(instId, id, variant, seed, {
         x: pt.x,
-        y: pt.y,
+        y: getHeightOnStroke(id, pt, ctx.getGroundHeight),
         z: pt.z,
         facingY
       });

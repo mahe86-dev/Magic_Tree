@@ -1,8 +1,10 @@
+import type { TerrainTool } from '../environment/TerrainMap';
 import type { FoliageStyle, Season, TreeSpeciesId, TreeSketchData } from '../tree/types';
 
 export type AppMode = 'view' | 'edit';
-export type EditTab = 'tree' | 'objects' | 'sky';
+export type EditTab = 'tree' | 'objects' | 'terrain' | 'sky';
 export type TreeBrushMode = 'canopy' | 'trunk';
+export type TerrainBrushSize = 'small' | 'medium' | 'large';
 export type SkyBodyType = 'moon' | 'sun';
 export type SkyMood = 'moonlit' | 'twilight' | 'dawn' | 'day';
 export type SkyTool = 'celestial' | 'clouds' | 'storm' | 'mist' | 'rainbow' | 'aurora' | 'erase';
@@ -73,6 +75,8 @@ export interface SerializedScene {
   /** Nur noch in älteren Szenen; inzwischen gilt die Lautstärke für das ganze Gerät */
   soundVolume?: number;
   objects: SerializedPlacedObject[];
+  /** Geformter Boden (siehe `TerrainMap.encode`); fehlt er, ist die Lichtung noch unverändert */
+  terrain?: string;
   /** Markiert, dass Default-Steine bereits als Baukasten-Objekte verwaltet werden */
   stonesManaged?: boolean;
 }
@@ -88,6 +92,10 @@ export interface AppStateSnapshot {
   objectCategory: BaukastenFilterCategory;
   activeObjectTool: string; // pluginId, 'move' oder 'erase'
   editAngleDeg: number; // 0..360
+  terrainTool: TerrainTool;
+  terrainBrushSize: TerrainBrushSize;
+  /** Wurde der Boden geformt? */
+  hasTerrain: boolean;
   skyCategory: SkyCategory;
   skyTool: SkyTool;
   auroraPalette: AuroraPaletteId;
@@ -132,6 +140,9 @@ export class AppState {
   public objectCategory: BaukastenFilterCategory = 'all';
   public activeObjectTool = 'liana';
   public editAngleDeg = 0;
+  public terrainTool: TerrainTool = 'raise';
+  public terrainBrushSize: TerrainBrushSize = 'medium';
+  public hasTerrain = false;
   public skyCategory: SkyCategory = 'celestial';
   public skyTool: SkyTool = 'celestial';
   public auroraPalette: AuroraPaletteId = 'emerald';
@@ -156,6 +167,9 @@ export class AppState {
       objectCategory: this.objectCategory,
       activeObjectTool: this.activeObjectTool,
       editAngleDeg: this.editAngleDeg,
+      terrainTool: this.terrainTool,
+      terrainBrushSize: this.terrainBrushSize,
+      hasTerrain: this.hasTerrain,
       skyCategory: this.skyCategory,
       skyTool: this.skyTool,
       auroraPalette: this.auroraPalette,
@@ -228,6 +242,16 @@ export class AppState {
 
   public setEditAngleDeg(angle: number): void {
     this.editAngleDeg = ((angle % 360) + 360) % 360;
+    this.emit();
+  }
+
+  public setTerrainTool(tool: TerrainTool): void {
+    this.terrainTool = tool;
+    this.emit();
+  }
+
+  public setTerrainBrushSize(size: TerrainBrushSize): void {
+    this.terrainBrushSize = size;
     this.emit();
   }
 

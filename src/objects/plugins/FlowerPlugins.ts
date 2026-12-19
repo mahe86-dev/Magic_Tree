@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
 import { batchSwayingPlants, type SwayingPlant } from '../swayingPlants';
+import { settleBesideSpot } from '../groundFollow';
 import { readClusterTurn, turnAroundSpot, type ClusterTurn } from '../objectPose';
 import type {
   ObjectSceneContext,
@@ -31,7 +32,8 @@ function buildFlowerInstance(
   kind: FlowerKind,
   seed: number,
   spots: SerializedFlowerSpot[],
-  turn: ClusterTurn
+  turn: ClusterTurn,
+  getGroundHeight: ObjectSceneContext['getGroundHeight']
 ): PlacedObjectInstance | null {
   if (spots.length === 0) return null;
 
@@ -123,6 +125,7 @@ function buildFlowerInstance(
         }
 
         turnAroundSpot(pivot, s, turn);
+        settleBesideSpot(pivot, s, getGroundHeight);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -186,6 +189,7 @@ function buildFlowerInstance(
         }
 
         turnAroundSpot(pivot, s, turn);
+        settleBesideSpot(pivot, s, getGroundHeight);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -246,6 +250,7 @@ function buildFlowerInstance(
         }
 
         turnAroundSpot(pivot, s, turn);
+        settleBesideSpot(pivot, s, getGroundHeight);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -310,6 +315,7 @@ function buildFlowerInstance(
         }
 
         turnAroundSpot(pivot, s, turn);
+        settleBesideSpot(pivot, s, getGroundHeight);
         plants.push({ root: pivot, phase: rng() * Math.PI * 2 });
       }
     }
@@ -357,7 +363,12 @@ function makeFlowerPlugin(
     movement: 'ground',
     canTurn: true,
 
-    createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
+    createFromPlacement(
+      instId: string,
+      seed: number,
+      payload: PlacementPayload,
+      ctx: ObjectSceneContext
+    ) {
       const hits = payload.surfaceHits ?? [];
       if (hits.length === 0) return null;
       const spots: SerializedFlowerSpot[] = hits.map((h) => ({
@@ -365,12 +376,18 @@ function makeFlowerPlugin(
         y: h.position.y,
         z: h.position.z
       }));
-      return buildFlowerInstance(instId, id, kind, seed, spots, {});
+      return buildFlowerInstance(instId, id, kind, seed, spots, {}, ctx.getGroundHeight);
     },
 
-    createFromData(instId: string, seed: number, data: Record<string, unknown>) {
+    createFromData(
+      instId: string,
+      seed: number,
+      data: Record<string, unknown>,
+      ctx: ObjectSceneContext
+    ) {
       const spots = Array.isArray(data.spots) ? (data.spots as SerializedFlowerSpot[]) : [];
-      return buildFlowerInstance(instId, id, kind, seed, spots, readClusterTurn(data));
+      const turn = readClusterTurn(data);
+      return buildFlowerInstance(instId, id, kind, seed, spots, turn, ctx.getGroundHeight);
     }
   };
 }

@@ -1,3 +1,4 @@
+import { decodeTerrain } from '../environment/TerrainMap';
 import { SEASONS } from '../tree/seasons';
 import { SPECIES_CONFIGS } from '../tree/species';
 import type { Point2D, TreeSketchData, TreeSpeciesId } from '../tree/types';
@@ -138,6 +139,7 @@ export function parseSerializedScene(raw: unknown): SerializedScene | null {
 
   const sketch = readSketch(raw.sketch);
   const draftSketch = readSketch(raw.draftSketch);
+  const terrain = typeof raw.terrain === 'string' && decodeTerrain(raw.terrain) ? raw.terrain : null;
 
   return {
     version: 1,
@@ -150,6 +152,7 @@ export function parseSerializedScene(raw: unknown): SerializedScene | null {
     windStrength: clamp(num(raw.windStrength, 0.7), 0, 1.5),
     soundVolume: clamp(num(raw.soundVolume, 0.15), 0, 1),
     objects: readObjects(raw.objects),
+    ...(terrain ? { terrain } : {}),
     stonesManaged: raw.stonesManaged === true
   };
 }

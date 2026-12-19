@@ -8,6 +8,7 @@ import {
   type ScreenPoint
 } from './ProjectionMapper';
 import type { SelectionMark } from './ObjectEditor';
+import type { TerrainGuide, TerrainPointerPhase } from './TerrainEditor';
 import { pickSkyElements, projectSkyPath, type SkyElementPath } from './skyEraser';
 
 export interface EditOverlayCallbacks {
@@ -25,6 +26,10 @@ export interface EditOverlayCallbacks {
   /** Werkzeug „Bewegen“: Es verarbeitet auch mehrere Finger und bekommt sie deshalb direkt */
   onMoveToolPointer: (phase: 'down' | 'move' | 'up' | 'cancel', pointerId: number, pt: ScreenPoint) => void;
   getSelectionMark: () => SelectionMark | null;
+  /** Das Gelände ändert sich schon unter dem Finger, nicht erst am Ende des Strichs */
+  onTerrainPointer: (phase: TerrainPointerPhase, pt: ScreenPoint) => void;
+  getTerrainGuide: () => TerrainGuide;
+  getTerrainGuideKey: () => string;
 }
 
 /** Jahreszeit, Tageszeit und Wetter werden nur ausgewählt, nicht gezeichnet */
@@ -135,7 +140,9 @@ export class EditOverlay {
       this.renderTreeSketchMode(ctx, camera, state);
     } else if (state.editTab === 'objects') {
       this.renderObjectBlueprintMode(ctx, camera, state);
-    } else if (state.editTab === 'sky') {
+    } else if (state.editTab === 'terrain') {
+      this.renderTerrainMode(ctx, camera);
+    } else {
       this.renderSkyEditMode(ctx, state);
     }
   }
@@ -148,6 +155,8 @@ export class EditOverlay {
     } else if (state.editTab === 'objects') {
       moving = (this.currentSkeleton?.perchPoints ?? []).map((p) => (p.occupiedBy ? 1 : 0)).join('');
       moving += JSON.stringify(this.callbacks.getSelectionMark());
+    } else if (state.editTab === 'terrain') {
+      moving = this.callbacks.getTerrainGuideKey();
     }
     return [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, moving].join();
   }
@@ -322,6 +331,54 @@ export class EditOverlay {
       }
     }
 
+    ctx.restore();
+  }
+
+  /** Zeigt Höhenlinien, den gesperrten Platz um den Baum und den Bereich, den der Pinsel gerade erfasst */
+  private renderTerrainMode(ctx: CanvasRenderingContext2D, camera: THREE.Camera): void {
+    const { contours, protectedArea, brush } = this.callbacks.getTerrainGuide();
+    const project = (p: THREE.Vector3): ScreenPoint =>
+      projectWorldToScreen(p, camera, this.width, this.height);
+    const traceOutline = (points: THREE.Vector3[]): void => {
+      this.traceLine(ctx, points.map(project));
+      ctx.closePath();
+    };
+
+    ctx.save();
+    ctx.lineWidth = 1.4;
+    for (const [raised, color] of [
+      [true, 'rgba(255, 232, 170, 0.55)'],
+      [false, 'rgba(130, 205, 255, 0.65)']
+    ] as const) {
+      ctx.beginPath();
+      for (const { from, to, isRaised } of contours) {
+        if (isRaised !== raised) continue;
+        const start = project(from);
+        const end = project(to);
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(end.x, end.y);
+      }
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    if (protectedArea.length > 0) {
+      traceOutline(protectedArea);
+      ctx.fillStyle = 'rgba(255, 196, 110, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 206, 128, 0.9)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 7]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (brush) {
+      traceOutline(brush.outline);
+      ctx.fillStyle = brush.isLocked ? 'rgba(255, 102, 102, 0.14)' : 'rgba(160, 255, 214, 0.14)';
+      ctx.fill();
+      ctx.strokeStyle = brush.isLocked ? 'rgba(255, 122, 112, 0.95)' : 'rgba(190, 255, 226, 0.95)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -584,6 +641,8 @@ export class EditOverlay {
       if (state.editTab === 'tree') {
         const treePt = screenToTree2D(pt, this.getCamera(), this.width, this.height);
         this.liveTreeStroke = treePt ? [treePt] : [];
+      } else if (state.editTab === 'terrain') {
+        this.callbacks.onTerrainPointer('down', pt);
       } else if (
         state.editTab === 'sky' &&
         state.skyCategory === 'celestial' &&
@@ -598,6 +657,13 @@ export class EditOverlay {
       if (this.isMoveTool()) {
         e.preventDefault();
         this.callbacks.onMoveToolPointer('move', e.pointerId, getLocalPos(e));
+        return;
+      }
+      if (state?.mode === 'edit' && state.editTab === 'terrain') {
+        // Mit der Maus ist der Pinsel auch ohne gedrückte Taste zu sehen
+        if ((this.activePointerId ?? e.pointerId) !== e.pointerId) return;
+        e.preventDefault();
+        this.callbacks.onTerrainPointer('move', getLocalPos(e));
         return;
       }
       if (!state || state.mode !== 'edit' || this.activePointerId !== e.pointerId) return;
@@ -640,7 +706,10 @@ export class EditOverlay {
 
       if (screenStroke.length === 0) return;
 
-      if (state.editTab === 'tree') {
+      if (state.editTab === 'terrain') {
+        this.callbacks.onTerrainPointer('up', getLocalPos(e));
+        if (e.pointerType !== 'mouse') this.callbacks.onTerrainPointer('leave', getLocalPos(e));
+      } else if (state.editTab === 'tree') {
         if (treeStroke.length >= 2) {
           this.callbacks.onTreeStrokeComplete(state.treeBrush, treeStroke);
         }
@@ -668,5 +737,9 @@ export class EditOverlay {
 
     this.canvas.addEventListener('pointerup', finishStroke);
     this.canvas.addEventListener('pointercancel', finishStroke);
+    this.canvas.addEventListener('pointerleave', (e) => {
+      if (this.currentState?.editTab !== 'terrain' || this.activePointerId !== null) return;
+      this.callbacks.onTerrainPointer('leave', getLocalPos(e));
+    });
   }
 }

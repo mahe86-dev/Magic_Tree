@@ -7,10 +7,12 @@ import type {
   SkyCategory,
   SkyMood,
   SkyTool,
+  TerrainBrushSize,
   TreeBrushMode,
   WeatherType
 } from '../core/AppState';
 import { AURORA_PALETTE_LIST } from '../environment/AuroraSystem';
+import type { TerrainTool } from '../environment/TerrainMap';
 import type { ObjectRegistry } from '../objects/ObjectRegistry';
 import { SPECIES_CONFIGS, SPECIES_LIST } from '../tree/species';
 import type { FoliageStyle, Season, TreeSpeciesId } from '../tree/types';
@@ -32,6 +34,9 @@ export interface HudActions {
   onSelectObjectTool: (toolId: string) => void;
   onSetEditAngle: (angleDeg: number) => void;
   onClearObjectsInActiveCategory: () => void;
+  onSelectTerrainTool: (tool: TerrainTool) => void;
+  onSelectTerrainBrushSize: (size: TerrainBrushSize) => void;
+  onResetTerrain: () => void;
   onSelectSkyCategory: (category: SkyCategory) => void;
   onSelectSkyTool: (tool: SkyTool) => void;
   onSelectSkyBody: (body: SkyBodyType) => void;
@@ -71,6 +76,25 @@ const WEATHER_OPTIONS: Array<{ id: WeatherType; label: string; icon: string }> =
   { id: 'none', label: 'Klar', icon: '✨' },
   { id: 'rain', label: 'Regen', icon: '🌧️' },
   { id: 'snow', label: 'Schnee', icon: '❄️' }
+];
+
+const EDIT_TABS: Array<{ id: EditTab; icon: string; label: string }> = [
+  { id: 'tree', icon: '🌳', label: 'Baum' },
+  { id: 'objects', icon: '✨', label: 'Baukasten' },
+  { id: 'terrain', icon: '⛰️', label: 'Gelände' },
+  { id: 'sky', icon: '🌙', label: 'Himmel' }
+];
+
+const TERRAIN_TOOL_OPTIONS: Array<{ id: TerrainTool; label: string; title: string }> = [
+  { id: 'raise', label: '⬆️ Anheben', title: 'Hügel wachsen lassen' },
+  { id: 'lower', label: '⬇️ Absenken', title: 'Mulden und Gräben formen' },
+  { id: 'smooth', label: '🌊 Glätten', title: 'Kanten und Buckel weich auslaufen lassen' }
+];
+
+const TERRAIN_BRUSH_OPTIONS: Array<{ id: TerrainBrushSize; label: string }> = [
+  { id: 'small', label: 'Klein' },
+  { id: 'medium', label: 'Mittel' },
+  { id: 'large', label: 'Groß' }
 ];
 
 const SKY_CATEGORY_OPTIONS: Array<{ id: SkyCategory; label: string }> = [
@@ -456,22 +480,18 @@ export class HudController {
     topBar.className = 'hud-top-bar edit-top-bar';
 
     const tabs = this.createScrollRow('glass-panel edit-tabs', 'edit-tabs');
-    const tabDefs: Array<{ id: EditTab; label: string }> = [
-      { id: 'tree', label: '🌳 Baum' },
-      { id: 'objects', label: '✨ Baukasten' },
-      { id: 'sky', label: '🌙 Himmel' }
-    ];
-    for (const t of tabDefs) {
-      tabs.appendChild(
-        this.createBtn(
-          t.label,
-          state.editTab === t.id ? 'active' : '',
-          () => {
-            if (this.dockCollapsedForMoving && t.id !== state.editTab) this.setDockCollapsed(false);
-            this.actions.onSelectEditTab(t.id);
-          }
-        )
-      );
+    for (const { id, icon, label } of EDIT_TABS) {
+      const tab = this.createBtn(icon, state.editTab === id ? 'active' : '', () => {
+        if (this.dockCollapsedForMoving && id !== state.editTab) this.setDockCollapsed(false);
+        this.actions.onSelectEditTab(id);
+      });
+      // Auf schmalen Bildschirmen ist nur der aktive Bereich beschriftet, sonst passen nicht alle nebeneinander
+      tab.setAttribute('aria-label', label);
+      const text = document.createElement('span');
+      text.className = 'tab-label';
+      text.textContent = ` ${label}`;
+      tab.appendChild(text);
+      tabs.appendChild(tab);
     }
     topBar.appendChild(tabs);
 
@@ -503,6 +523,8 @@ export class HudController {
         this.populateTreeDock(dock, state);
       } else if (state.editTab === 'objects') {
         this.populateObjectsDock(dock, state);
+      } else if (state.editTab === 'terrain') {
+        this.populateTerrainDock(dock, state);
       } else {
         this.populateSkyDock(dock, state);
       }
@@ -515,17 +537,16 @@ export class HudController {
     const header = document.createElement('div');
     header.className = 'dock-drag-header';
 
-    const titleMap: Record<EditTab, string> = { tree: 'Baum', objects: 'Baukasten', sky: 'Himmel' };
-
     const grip = document.createElement('span');
     grip.className = 'dock-drag-grip';
-    grip.innerHTML = `⋮⋮ ${titleMap[state.editTab]}<span class="desktop-only-label"> (verschieben)</span>`;
+    const { label } = EDIT_TABS.find(({ id }) => id === state.editTab)!;
+    grip.innerHTML = `⋮⋮ ${label}<span class="desktop-only-label"> (verschieben)</span>`;
     header.appendChild(grip);
 
     const btns = document.createElement('div');
     btns.className = 'dock-header-btns';
 
-    // In der Kopfzeile, damit sie in allen drei Bereichen und bei eingeklapptem Dock erreichbar sind
+    // In der Kopfzeile, damit sie in allen Bereichen und bei eingeklapptem Dock erreichbar sind
     const undoBtn = this.createBtn('↩', 'history-btn', () => this.actions.onUndo(), 'Rückgängig (Strg+Z)');
     undoBtn.setAttribute('aria-label', 'Rückgängig');
     undoBtn.disabled = !state.canUndo;
@@ -757,27 +778,7 @@ export class HudController {
     const controlsRow = document.createElement('div');
     controlsRow.className = 'dock-controls-row';
 
-    const rotateGroup = document.createElement('div');
-    rotateGroup.className = 'dock-group';
-    rotateGroup.appendChild(this.createRotateBtn('↺ -90°', -90));
-    const angleSlider = this.createSlider(
-      'editAngleDeg',
-      { min: 0, max: 355, step: 5 },
-      '2D-Ansicht drehen',
-      (v) => this.actions.onSetEditAngle(v)
-    );
-    angleSlider.className = 'angle-slider';
-    rotateGroup.appendChild(angleSlider);
-
-    const angleLabel = document.createElement('span');
-    angleLabel.className = 'angle-badge';
-    this.liveUpdaters.push(({ editAngleDeg }) => {
-      angleLabel.textContent = `${Math.round(editAngleDeg)}°`;
-    });
-    rotateGroup.appendChild(angleLabel);
-
-    rotateGroup.appendChild(this.createRotateBtn('+90° ↻', 90));
-    controlsRow.appendChild(rotateGroup);
+    controlsRow.appendChild(this.createRotateGroup());
 
     const utilGroup = document.createElement('div');
     utilGroup.className = 'dock-group';
@@ -792,6 +793,62 @@ export class HudController {
     utilGroup.appendChild(clearBtn);
 
     controlsRow.appendChild(utilGroup);
+    dock.appendChild(controlsRow);
+  }
+
+  private createRotateGroup(): HTMLDivElement {
+    const group = document.createElement('div');
+    group.className = 'dock-group';
+    group.appendChild(this.createRotateBtn('↺ -90°', -90));
+    const slider = this.createSlider(
+      'editAngleDeg',
+      { min: 0, max: 355, step: 5 },
+      '2D-Ansicht drehen',
+      (v) => this.actions.onSetEditAngle(v)
+    );
+    slider.className = 'angle-slider';
+    group.appendChild(slider);
+
+    const angleLabel = document.createElement('span');
+    angleLabel.className = 'angle-badge';
+    this.liveUpdaters.push(({ editAngleDeg }) => {
+      angleLabel.textContent = `${Math.round(editAngleDeg)}°`;
+    });
+    group.appendChild(angleLabel);
+    group.appendChild(this.createRotateBtn('+90° ↻', 90));
+    return group;
+  }
+
+  private populateTerrainDock(dock: HTMLElement, state: AppStateSnapshot): void {
+    const toolsRow = this.createScrollRow('dock-scroll-row', 'terrain-tools');
+    for (const { id, label, title } of TERRAIN_TOOL_OPTIONS) {
+      const look = state.terrainTool === id ? 'active' : '';
+      toolsRow.appendChild(this.createBtn(label, look, () => this.actions.onSelectTerrainTool(id), title));
+    }
+    const resetBtn = this.createBtn(
+      '🧹 Zurücksetzen',
+      'danger',
+      () => this.actions.onResetTerrain(),
+      'Alle Hügel und Mulden entfernen'
+    );
+    resetBtn.disabled = !state.hasTerrain;
+    toolsRow.appendChild(resetBtn);
+    dock.appendChild(toolsRow);
+
+    const controlsRow = document.createElement('div');
+    controlsRow.className = 'dock-controls-row';
+    const sizes = document.createElement('div');
+    sizes.className = 'dock-group';
+    const caption = document.createElement('span');
+    caption.className = 'dock-caption';
+    caption.textContent = 'Pinsel';
+    sizes.appendChild(caption);
+    for (const { id, label } of TERRAIN_BRUSH_OPTIONS) {
+      const look = state.terrainBrushSize === id ? 'active' : '';
+      sizes.appendChild(this.createBtn(label, look, () => this.actions.onSelectTerrainBrushSize(id)));
+    }
+    controlsRow.appendChild(sizes);
+    controlsRow.appendChild(this.createRotateGroup());
     dock.appendChild(controlsRow);
   }
 
@@ -992,6 +1049,17 @@ export class HudController {
       }
       const plugin = this.registry.get(state.activeObjectTool);
       return plugin ? `${plugin.icon} ${plugin.hint}` : 'Wähle ein Element aus dem Baukasten.';
+    }
+    if (state.editTab === 'terrain') {
+      const press = window.matchMedia('(pointer: coarse)').matches
+        ? 'Finger auf die Wiese halten oder ziehen'
+        : 'Maustaste auf der Wiese gedrückt halten oder ziehen';
+      const effect: Record<TerrainTool, string> = {
+        raise: 'Der Boden wächst',
+        lower: 'Der Boden sinkt',
+        smooth: 'Kanten werden weich'
+      };
+      return `${press}: ${effect[state.terrainTool]}. Der Platz am Baum ist gesperrt.`;
     }
     if (state.skyCategory === 'season') {
       return 'Wähle die Jahreszeit — Laub, Boden und Schnee verwandeln sich passend zu deiner Baumart.';

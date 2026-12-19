@@ -349,6 +349,12 @@ body,
   border-color: var(--border-active);
 }
 
+.dock-caption {
+  align-self: center;
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
 .edit-done-btn {
   flex-shrink: 0;
   border-radius: var(--radius-pill);
@@ -903,7 +909,8 @@ body:has(.gallery) .toast {
 
 @media (max-width: 640px) {
   .brand-sub,
-  .desktop-only-label {
+  .desktop-only-label,
+  .edit-tabs .btn:not(.active) .tab-label {
     display: none;
   }
 

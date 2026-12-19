@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseSerializedScene } from '../src/core/sceneValidation';
 import { createDefaultClouds } from '../src/environment/CloudSystem';
+import { TerrainMap } from '../src/environment/TerrainMap';
 import { createPresetSketch } from '../src/tree/species';
 import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
 
@@ -79,6 +80,18 @@ describe('Prüfung gespeicherter Szenen', () => {
     const old = validScene();
     const { season: _season, ...sky } = old.sky;
     expect(parseSerializedScene({ ...old, sky })!.sky.season).toBe('summer');
+  });
+
+  it('übernimmt geformten Boden und lässt unlesbaren weg, ohne die Szene zu verlieren', () => {
+    const map = new TerrainMap();
+    map.brush('raise', 8, 3, 2.6, 0.5);
+    const terrain = map.encode();
+    expect(parseSerializedScene({ ...validScene(), terrain })!.terrain).toBe(terrain);
+    for (const broken of [undefined, null, 7, '', 'abc', '%%%', terrain.slice(8)]) {
+      const scene = parseSerializedScene({ ...validScene(), terrain: broken })!;
+      expect('terrain' in scene).toBe(false);
+      expect(scene.species).toBe('willow');
+    }
   });
 
   it('begrenzt absurde Skizzen, sodass daraus immer ein Baum wachsen kann', () => {

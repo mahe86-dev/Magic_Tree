@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng, randRange } from '../../utils/rng';
+import { getHeightOnStroke } from '../groundFollow';
 import { readScale } from '../objectPose';
 import type {
   ObjectSceneContext,
@@ -579,7 +580,12 @@ export const BadgerPlugin: SceneObjectPlugin = {
   movement: 'ground',
   canTurn: true,
 
-  createFromPlacement(instId: string, seed: number, payload: PlacementPayload) {
+  createFromPlacement(
+    instId: string,
+    seed: number,
+    payload: PlacementPayload,
+    ctx: ObjectSceneContext
+  ) {
     const hits = payload.surfaceHits ?? [];
     if (hits.length === 0) return null;
 
@@ -599,7 +605,7 @@ export const BadgerPlugin: SceneObjectPlugin = {
 
     return buildBadgerInstance(instId, 'badger', seed, {
       x: pt.x,
-      y: pt.y,
+      y: getHeightOnStroke('badger', pt, ctx.getGroundHeight),
       z: pt.z,
       facingY
     });
