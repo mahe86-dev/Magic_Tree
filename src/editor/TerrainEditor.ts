@@ -26,8 +26,8 @@ export interface TerrainEditorHost {
   getBrush: () => { tool: GroundTool; radius: number };
   /** Der Boden ändert sich gerade unter dem Finger */
   onSculpt: (region: TerrainRegion) => void;
-  /** Ein Strich ist fertig und hat etwas verändert */
-  onCommit: (tool: GroundTool) => void;
+  /** Ein Strich ist fertig und hat etwas verändert. `lost`: Namen der Wassertiere, denen das Wasser fehlt */
+  onCommit: (tool: GroundTool, lost: string[]) => void;
   onMessage: (text: string) => void;
 }
 
@@ -146,8 +146,8 @@ export class TerrainEditor {
       ground.loadGround(savedTerrain, savedWater);
       this.host.onSculpt(region);
     }
-    follower.apply();
-    if (isVisible) this.host.onCommit(tool);
+    const lost = follower.apply();
+    if (isVisible) this.host.onCommit(tool, lost);
     else this.host.onMessage(lock ? LOCKED_FOR_WATER[lock] : NOTHING_CHANGED[tool]);
   }
 

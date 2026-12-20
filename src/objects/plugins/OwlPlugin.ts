@@ -297,6 +297,7 @@ export const OwlPlugin: SceneObjectPlugin = {
   category: 'animals',
   placementMode: 'branch-perch',
   movement: 'branch',
+  roams: true,
   canTurn: true,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {

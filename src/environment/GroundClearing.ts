@@ -38,6 +38,27 @@ export function getSurfaceHeight(shape: GroundShape, x: number, z: number): numb
   return shape.isWater(x, z) ? WATER_LEVEL : shape.getHeightAt(x, z);
 }
 
+/** Seen und Flüsse, soweit Tiere und Pflanzen sie kennen müssen */
+export interface SceneWater {
+  isWater: (x: number, z: number) => boolean;
+  /** Abstand zum Ufer; an Land 0 */
+  getShoreDistance: (x: number, z: number) => number;
+  /**
+   * Platz zum Schwimmen: Abstand zum Ufer und zu allem, was im Weg ist (dort negativ). Wer taucht,
+   * schwimmt unter Seerosen und Fröschen hindurch, nicht aber durch Steine.
+   */
+  getSwimRoom: (x: number, z: number, isDiving: boolean) => number;
+  /** Strömung; die Länge ist ihre Stärke (0–1) */
+  getFlow: (x: number, z: number) => { x: number; z: number };
+}
+
+/** Was auf dem Wasser treibt und Enten im Weg ist */
+export interface FloatingObstacle {
+  x: number;
+  z: number;
+  radius: number;
+}
+
 export interface StoneFootprint {
   x: number;
   z: number;
@@ -109,7 +130,7 @@ const MAX_SHORE_RADIUS = 20;
  * Erzeugt eine sanft gewölbte, moosige Märchenwald-Lichtung unter dem Baum
  * inkl. wiegender Grasbüschel (InstancedMesh), die unter platzierten Steinen sauber ausgeblendet werden.
  */
-export class GroundClearing implements GroundShape {
+export class GroundClearing implements GroundShape, SceneWater {
   public readonly group = new THREE.Group();
   public readonly groundMesh: THREE.Mesh;
   private readonly snowUniform: SnowUniform;
@@ -117,6 +138,8 @@ export class GroundClearing implements GroundShape {
   private readonly grass: GrassField;
   private readonly groundColor: THREE.Color;
   private season: Season = 'summer';
+  private stones: FloatingObstacle[] = [];
+  private floating: FloatingObstacle[] = [];
   public readonly terrain = new TerrainMap();
   public readonly water = new WaterMap();
   private readonly axis = createGroundAxis();
@@ -275,6 +298,57 @@ export class GroundClearing implements GroundShape {
     }
     return land;
   }
+
+  /**
+   * Gegenstück zu `findShore`: die nächste Stelle im Wasser, `margin` Meter vom Ufer entfernt. Liefert
+   * den Punkt selbst, wenn er schon passt, und null, wenn es nirgends Wasser gibt.
+   */
+  public findWater(
+    x: number,
+    z: number,
+    margin = 0.3,
+    isFree: (x: number, z: number) => boolean = () => true
+  ): { x: number; z: number } | null {
+    const isGood = (px: number, pz: number): boolean =>
+      this.isWater(px, pz) && this.water.getRoomAt(px, pz) >= room && isFree(px, pz);
+    let room = margin;
+    if (isGood(x, z)) return { x, z };
+    let spot = this.water.findNearestWater(x, z, room, isFree);
+    if (!spot) {
+      // So viel Platz ist in der Mitte auch des schmalsten Bachs
+      room = Math.min(margin, TERRAIN_CELL);
+      spot =
+        this.water.findNearestWater(x, z, room, isFree) ?? this.water.findNearestWater(x, z, 0, () => true);
+    }
+    if (!spot) return null;
+    // Vom Rasterpunkt zurück in Richtung Ausgangspunkt, so weit es geht: Beim Ziehen ruckelt dann nichts
+    const length = Math.hypot(x - spot.x, z - spot.z);
+    let best = spot;
+    for (let t = 0.1; t < length; t += 0.1) {
+      const next = { x: spot.x + ((x - spot.x) * t) / length, z: spot.z + ((z - spot.z) * t) / length };
+      if (!isGood(next.x, next.z)) break;
+      best = next;
+    }
+    return best;
+  }
+
+  public getShoreDistance = (x: number, z: number): number =>
+    this.isWater(x, z) ? this.water.getRoomAt(x, z) : 0;
+
+  public getSwimRoom = (x: number, z: number, isDiving: boolean): number => {
+    let room = this.getShoreDistance(x, z);
+    if (room === 0) return 0;
+    for (const obstacles of isDiving ? [this.stones] : [this.stones, this.floating]) {
+      for (const o of obstacles) room = Math.min(room, Math.hypot(x - o.x, z - o.z) - o.radius);
+    }
+    return room;
+  };
+
+  public setFloatingObstacles(obstacles: FloatingObstacle[]): void {
+    this.floating = obstacles;
+  }
+
+  public getFlow = (x: number, z: number): { x: number; z: number } => this.water.getFlowVectorAt(x, z);
 
   /** Hält Boden und Wasser fest, auch wenn sie danach verändert werden */
   public snapshotShape(): GroundShape {
@@ -456,6 +530,7 @@ export class GroundClearing implements GroundShape {
    * und kürzt sie neben kleinen Objekten (wächst nach, falls das Objekt später gelöscht wird).
    */
   public updateStoneFootprints(footprints: StoneFootprint[], shortGrass: ShortGrassSpot[] = []): void {
+    this.stones = footprints.map(({ x, z, radiusX, radiusZ }) => ({ x, z, radius: Math.max(radiusX, radiusZ) }));
     this.grass.updateFootprints(footprints, shortGrass);
   }
 }

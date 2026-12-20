@@ -212,7 +212,7 @@ describe('Objekte wiederherstellen', () => {
     placeOneOfEach(manager, tree);
     const before = manager.serialize();
     const untouched = JSON.stringify(before);
-    expect(before).toHaveLength(26);
+    expect(before).toHaveLength(registry.getAll().length);
 
     const previous = tree.skeleton;
     tree.skeleton = structuredCloneSkeleton(newTree);
@@ -226,7 +226,7 @@ describe('Objekte wiederherstellen', () => {
     manager.restore(before, true);
     expect(JSON.stringify(manager.serialize())).toBe(untouched);
     expect(JSON.stringify(before)).toBe(untouched);
-    expect(manager.group.children).toHaveLength(26);
+    expect(manager.group.children).toHaveLength(registry.getAll().length);
     for (let t = 0; t < 60; t++) manager.update(0.2, t * 0.2);
   });
 

@@ -11,6 +11,7 @@ interface GroundPoint {
 const CLEARANCE: Record<string, number> = {
   rabbit: 0.6,
   badger: 0.75,
+  frog: 0.5,
   mushroom: 0.4,
   chanterelle: 0.4,
   porcini: 0.4,

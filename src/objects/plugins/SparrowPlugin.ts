@@ -277,6 +277,7 @@ export const SparrowPlugin: SceneObjectPlugin = {
   category: 'animals',
   placementMode: 'tree-roam',
   movement: 'branch',
+  roams: true,
   canTurn: false,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {

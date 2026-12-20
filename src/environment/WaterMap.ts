@@ -53,6 +53,8 @@ export class WaterMap {
   public readonly flows = new Float32Array(COUNT * 2);
   /** Abstand zum nächsten nassen Punkt, höchstens `MAX_WATER_DISTANCE` */
   private readonly distances = new Float32Array(COUNT).fill(MAX_WATER_DISTANCE);
+  /** Abstand jedes nassen Punkts zum nächsten trockenen, höchstens `MAX_WATER_DISTANCE` */
+  private readonly rooms = new Float32Array(COUNT);
   private encoded: string | null = '';
   private wetCount = 0;
   private changeCount = 0;
@@ -99,9 +101,27 @@ export class WaterMap {
     return sampleGrid((i) => this.distances[i], x, z);
   }
 
+  /** Wie weit es von hier bis ans Ufer ist; an Land 0 */
+  public getRoomAt(x: number, z: number): number {
+    return this.wetCount === 0 ? 0 : sampleGrid((i) => this.rooms[i], x, z);
+  }
+
   /** Wie stark das Wasser an dieser Stelle strömt (0–1) */
   public getFlowAt(x: number, z: number): number {
     return sampleGrid((i) => Math.hypot(this.flows[i * 2], this.flows[i * 2 + 1]), x, z);
+  }
+
+  /** Strömung als Richtung; ihre Länge ist die Stärke (0–1) */
+  public getFlowVectorAt(x: number, z: number): { x: number; z: number } {
+    return {
+      x: sampleGrid((i) => this.flows[i * 2], x, z),
+      z: sampleGrid((i) => this.flows[i * 2 + 1], x, z)
+    };
+  }
+
+  /** Gibt es irgendwo fließendes Wasser? */
+  public get hasRiver(): boolean {
+    return this.wetCount > 0 && this.flows.some((v) => Math.abs(v) > 0.3);
   }
 
   /** Der nächste Rasterpunkt mit etwas trockenem Land ringsum, der die Bedingung erfüllt */
@@ -110,17 +130,18 @@ export class WaterMap {
     z: number,
     isAllowed: (x: number, z: number) => boolean
   ): { x: number; z: number } | null {
-    let best: { x: number; z: number } | null = null;
-    let bestDistance = Infinity;
-    for (let i = 0; i < COUNT; i++) {
-      if (this.distances[i] < 1) continue;
-      const p = getGridPoint(i);
-      const distance = Math.hypot(p.x - x, p.z - z);
-      if (distance >= bestDistance || !isAllowed(p.x, p.z)) continue;
-      best = p;
-      bestDistance = distance;
-    }
-    return best;
+    return findNearestPoint(x, z, (i) => this.distances[i] >= 1, isAllowed);
+  }
+
+  /** Der nächste Rasterpunkt im Wasser, der mindestens `room` Meter vom Ufer entfernt ist */
+  public findNearestWater(
+    x: number,
+    z: number,
+    room: number,
+    isAllowed: (x: number, z: number) => boolean
+  ): { x: number; z: number } | null {
+    if (this.wetCount === 0) return null;
+    return findNearestPoint(x, z, (i) => this.wet[i] === 1 && this.rooms[i] >= room, isAllowed);
   }
 
   /**
@@ -186,23 +207,14 @@ export class WaterMap {
   }
 
   private measureDistances(): void {
-    const { distances, wet } = this;
-    for (let i = 0; i < COUNT; i++) distances[i] = wet[i] ? 0 : MAX_WATER_DISTANCE;
+    const { distances, rooms, wet } = this;
+    for (let i = 0; i < COUNT; i++) {
+      distances[i] = wet[i] ? 0 : MAX_WATER_DISTANCE;
+      rooms[i] = wet[i] ? MAX_WATER_DISTANCE : 0;
+    }
     if (this.wetCount === 0) return;
-    const straight = TERRAIN_CELL;
-    const diagonal = TERRAIN_CELL * Math.SQRT2;
-    const relax = (i: number, side: number): void => {
-      distances[i] = Math.min(
-        distances[i],
-        distances[i + side] + straight,
-        distances[i + side * SIZE] + straight,
-        distances[i + side * (SIZE - 1)] + diagonal,
-        distances[i + side * (SIZE + 1)] + diagonal
-      );
-    };
-    // Einmal von oben links, einmal von unten rechts: Danach kennt jeder Punkt seinen Abstand
-    for (let i = SIZE + 1; i < COUNT; i++) if (!isOnEdge(i)) relax(i, -1);
-    for (let i = COUNT - SIZE - 2; i >= 0; i--) if (!isOnEdge(i)) relax(i, 1);
+    spreadDistances(distances);
+    spreadDistances(rooms);
   }
 
   private directFlow(wetIndices: readonly number[]): void {
@@ -224,6 +236,43 @@ export class WaterMap {
       }
     }
   }
+}
+
+/** Rechnet von allen Punkten mit 0 aus, wie weit es zu ihnen ist */
+function spreadDistances(distances: Float32Array): void {
+  const straight = TERRAIN_CELL;
+  const diagonal = TERRAIN_CELL * Math.SQRT2;
+  const relax = (i: number, side: number): void => {
+    distances[i] = Math.min(
+      distances[i],
+      distances[i + side] + straight,
+      distances[i + side * SIZE] + straight,
+      distances[i + side * (SIZE - 1)] + diagonal,
+      distances[i + side * (SIZE + 1)] + diagonal
+    );
+  };
+  // Einmal von oben links, einmal von unten rechts: Danach kennt jeder Punkt seinen Abstand
+  for (let i = SIZE + 1; i < COUNT; i++) if (!isOnEdge(i)) relax(i, -1);
+  for (let i = COUNT - SIZE - 2; i >= 0; i--) if (!isOnEdge(i)) relax(i, 1);
+}
+
+function findNearestPoint(
+  x: number,
+  z: number,
+  isCandidate: (index: number) => boolean,
+  isAllowed: (x: number, z: number) => boolean
+): { x: number; z: number } | null {
+  let best: { x: number; z: number } | null = null;
+  let bestDistance = Infinity;
+  for (let i = 0; i < COUNT; i++) {
+    if (!isCandidate(i)) continue;
+    const p = getGridPoint(i);
+    const distance = Math.hypot(p.x - x, p.z - z);
+    if (distance >= bestDistance || !isAllowed(p.x, p.z)) continue;
+    best = p;
+    bestDistance = distance;
+  }
+  return best;
 }
 
 /** Liest einen gespeicherten Stand; null = keine gültigen Gewässer */

@@ -116,6 +116,7 @@ const CATEGORY_OPTIONS: Array<{
 }> = [
   { id: 'all', label: '✨ Alle', clearLabel: 'Alles leeren' },
   { id: 'animals', label: '🐾 Tiere', clearLabel: 'Tiere leeren' },
+  { id: 'water', label: '🦆 Am Wasser', clearLabel: 'Wasserwelt leeren' },
   { id: 'mushrooms', label: '🍄 Pilze', clearLabel: 'Pilze leeren' },
   { id: 'plants', label: '🌿 Pflanzen', clearLabel: 'Pflanzen leeren' },
   { id: 'stones', label: '🪨 Steine', clearLabel: 'Steine leeren' },
@@ -168,6 +169,8 @@ export class HudController {
   private liveUpdaters: Array<(state: AppStateSnapshot) => void> = [];
   /** Scroll-Positionen der Werkzeugleisten, damit sie beim Neuaufbau nicht an den Anfang springen */
   private readonly scrollPositions = new Map<string, number>();
+  /** Zuletzt gewählter Knopf je Leiste */
+  private readonly activeButtons = new Map<string, string>();
 
   constructor(
     private readonly root: HTMLElement,
@@ -252,7 +255,20 @@ export class HudController {
   private restoreScrollPositions(): void {
     for (const el of this.root.querySelectorAll<HTMLElement>('[data-scroll-key]')) {
       el.scrollLeft = this.scrollPositions.get(el.dataset.scrollKey!) ?? 0;
+      this.revealActiveButton(el);
     }
+  }
+
+  /** Holt einen neu gewählten Knopf ins Bild, etwa wenn eine Meldung das Werkzeug gewechselt hat */
+  private revealActiveButton(row: HTMLElement): void {
+    const active = row.querySelector<HTMLElement>('.active');
+    const label = active?.textContent ?? '';
+    if (label === this.activeButtons.get(row.dataset.scrollKey!)) return;
+    this.activeButtons.set(row.dataset.scrollKey!, label);
+    if (!active) return;
+    const [inner, outer] = [active.getBoundingClientRect(), row.getBoundingClientRect()];
+    if (inner.left < outer.left) row.scrollLeft += inner.left - outer.left;
+    else if (inner.right > outer.right) row.scrollLeft += inner.right - outer.right;
   }
 
   /** Baut eine horizontal scrollbare Leiste, deren Position einen Neuaufbau übersteht. */
@@ -1051,6 +1067,9 @@ export class HudController {
           : '✋ Klicke ein Objekt an und zieh es an seinen neuen Platz. Drehen und Größe findest du in der Leiste daneben.';
       }
       const plugin = this.registry.get(state.activeObjectTool);
+      if (plugin?.waterHabit === 'lives' && !state.hasWater) {
+        return `${plugin.icon} Hier fehlt noch Wasser: Male zuerst unter „Gelände“ einen See oder Fluss.`;
+      }
       return plugin ? `${plugin.icon} ${plugin.hint}` : 'Wähle ein Element aus dem Baukasten.';
     }
     if (state.editTab === 'terrain') {

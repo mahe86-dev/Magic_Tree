@@ -7,7 +7,7 @@ import { getAttachedGroups, moveAttachedGroups, readScale } from './objectPose';
 import type { SceneObjectManager } from './ObjectRegistry';
 import { findPlantsOnStone } from './stonePlants';
 import type { SurfaceSpot } from './treeAttachment';
-import type { PlacedObjectInstance, SceneObjectPlugin } from './types';
+import type { ObjectSceneContext, PlacedObjectInstance, SceneObjectPlugin } from './types';
 
 type ObjectData = Record<string, unknown>;
 type Spot = Pick<SurfaceSpot, 'x' | 'y' | 'z'> & Partial<SurfaceSpot>;
@@ -24,9 +24,21 @@ const MAX_LIFT = 0.1;
 const STONE_ABOVE_WATER = 0.2;
 
 /** Der Boden mit seinen Gewässern, soweit ihn Objekte brauchen */
-export type ObjectGround = GroundShape & Pick<GroundClearing, 'getNormalAt' | 'findShore'>;
+export type ObjectGround = GroundShape & Pick<GroundClearing, 'getNormalAt' | 'findShore' | 'findWater'>;
 
-const ANIMAL_RADIUS: Record<string, number> = { fawn: 0.22, doe: 0.35, stag: 0.4, badger: 0.22 };
+/** Was man von einem Objekt wissen muss, um es richtig auf den Boden oder ins Wasser zu setzen */
+export type Placeable = Pick<SceneObjectPlugin, 'id' | 'waterHabit'>;
+
+const ANIMAL_RADIUS: Record<string, number> = {
+  fawn: 0.22,
+  doe: 0.35,
+  stag: 0.4,
+  badger: 0.22,
+  duck: 0.3,
+  fish: 0.3
+};
+/** So weit bleiben Tiere vom Wasser weg bzw. Wassertiere vom Ufer */
+const SHORE_DISTANCE = 0.25;
 
 /** Halbmesser der Fläche, mit der ein einzelnes Objekt auf dem Boden steht */
 export function getStandRadius(pluginId: string, data: ObjectData): number {
@@ -49,15 +61,22 @@ export function getStandHeight(heightAt: HeightAt, x: number, z: number, radius:
   return Math.min(center, lowest + MAX_GAP);
 }
 
-/** Wie `getStandHeight`, nur dass Steine im Wasser so hoch liegen, dass sie noch herausschauen */
+/** Treibt auf dem Wasser, statt auf dem Grund zu stehen */
+const canFloat = ({ waterHabit }: Placeable): boolean => waterHabit === 'floats' || waterHabit === 'lives';
+
+/**
+ * Wie `getStandHeight`, nur dass manches auf dem Wasser treibt und Steine so hoch liegen, dass sie noch
+ * herausschauen
+ */
 export function getPlaceHeight(
   ground: GroundShape,
-  pluginId: string,
+  plugin: Placeable,
   data: ObjectData,
   x: number,
   z: number
 ): number {
-  const height = getStandHeight((px, pz) => ground.getHeightAt(px, pz), x, z, getStandRadius(pluginId, data));
+  if (canFloat(plugin) && ground.isWater(x, z)) return WATER_LEVEL;
+  const height = getStandHeight((px, pz) => ground.getHeightAt(px, pz), x, z, getStandRadius(plugin.id, data));
   if (data.radiusY === undefined || !ground.isWater(x, z)) return height;
   // Je nach Gestein ist die Kuppe etwas höher, aber nie niedriger
   const top = Number(data.radiusY) * 1.09 * (readScale(data) ?? 1);
@@ -75,6 +94,15 @@ export function getHeightOnStroke(
   data: ObjectData = {}
 ): number {
   return heightAt ? getStandHeight(heightAt, point.x, point.z, getStandRadius(pluginId, data)) : point.y;
+}
+
+/** Höhe für etwas, das auf dem Wasser treibt; an Land steht es auf dem Boden */
+export function getFloatHeight(
+  point: THREE.Vector3,
+  { water, getGroundHeight }: Pick<ObjectSceneContext, 'water' | 'getGroundHeight'>
+): number {
+  if (water?.isWater(point.x, point.z)) return WATER_LEVEL;
+  return getGroundHeight?.(point.x, point.z) ?? point.y;
 }
 
 /**
@@ -99,9 +127,44 @@ export function scatterAshore(
   return ground.findShore(x, z, 0.2 + noise2D(x * 1.7, z * 1.7) * 0.7);
 }
 
-/** Einzelne Tiere weichen dem Wasser aus, Steine bleiben darin liegen */
-const canMoveAshore = ({ data }: PlacedObjectInstance, plugin: SceneObjectPlugin | undefined): boolean =>
-  plugin?.movement === 'ground' && plugin.category !== 'stones' && !Array.isArray(data.spots);
+/** Dasselbe für Wasserpflanzen: Platz im Wasser; ohne jedes Wasser bleiben sie, wo sie sind */
+export function scatterInWater(
+  ground: Pick<ObjectGround, 'findWater'>,
+  { x, z }: { x: number; z: number }
+): { x: number; z: number } {
+  return ground.findWater(x, z, 0.25 + noise2D(x * 1.7, z * 1.7) * 0.45) ?? { x, z };
+}
+
+/** Platz für ein Pflänzchen einer Gruppe, der zu seiner Art passt */
+export function scatterSpot(
+  ground: Pick<ObjectGround, 'findShore' | 'findWater'>,
+  plugin: Pick<SceneObjectPlugin, 'waterHabit'> | undefined,
+  spot: { x: number; z: number }
+): { x: number; z: number } {
+  if (plugin?.waterHabit === 'lives') return scatterInWater(ground, spot);
+  return plugin?.waterHabit === undefined ? scatterAshore(ground, spot) : { x: spot.x, z: spot.z };
+}
+
+/** Platz für ein einzelnes Objekt, der zu seiner Art passt; null = dafür fehlt jedes Wasser */
+export function findPlaceFor(
+  ground: Pick<ObjectGround, 'findShore' | 'findWater'>,
+  plugin: Placeable,
+  data: ObjectData,
+  { x, z }: { x: number; z: number },
+  isFree?: (x: number, z: number) => boolean
+): { x: number; z: number } | null {
+  const margin = getStandRadius(plugin.id, data) + SHORE_DISTANCE;
+  if (plugin.waterHabit === 'lives') return ground.findWater(x, z, margin, isFree);
+  return plugin.waterHabit === undefined ? ground.findShore(x, z, margin, isFree) : { x, z };
+}
+
+/** Steht dieses einzelne Objekt an einer Stelle, an der es nicht bleiben kann? */
+function isMisplaced(plugin: SceneObjectPlugin | undefined, data: ObjectData, ground: GroundShape): boolean {
+  if (plugin?.movement !== 'ground' || Array.isArray(data.spots)) return false;
+  const isInWater = ground.isWater(Number(data.x), Number(data.z));
+  if (plugin.waterHabit === 'lives') return !isInWater;
+  return isInWater && plugin.waterHabit === undefined;
+}
 
 /** Platz, den auch ein kleines Tier für sich braucht */
 const MIN_ELBOW_ROOM = 0.22;
@@ -130,53 +193,73 @@ function createFreeSpotTest(
   return (x, z) => others.every((other) => Math.hypot(other.x - x, other.z - z) > other.room);
 }
 
-/** Daten für den Platz am Ufer, wenn ein einzelnes Objekt im Wasser stünde; null = es steht im Trockenen */
-function moveAshore(
+/**
+ * Daten für einen passenden Platz, wenn ein einzelnes Objekt im Wasser stünde oder ein Wassertier auf
+ * dem Trockenen säße. null = es kann bleiben, 'lost' = dafür gibt es kein Wasser mehr.
+ */
+function relocate(
   inst: PlacedObjectInstance,
   objects: SceneObjectManager,
   ground: ObjectGround,
   moved?: ReadonlyMap<PlacedObjectInstance, ObjectData>
-): ObjectData | null {
-  const { pluginId, data } = inst;
-  const [x, z] = [Number(data.x), Number(data.z)];
-  if (!canMoveAshore(inst, objects.registry.get(pluginId)) || !ground.isWater(x, z)) return null;
-  const margin = getStandRadius(pluginId, data) + 0.25;
-  const shore = ground.findShore(x, z, margin, createFreeSpotTest(objects, inst, moved));
-  return { ...data, ...shore, y: getPlaceHeight(ground, pluginId, data, shore.x, shore.z) };
+): ObjectData | 'lost' | null {
+  const { pluginId, data, object3D } = inst;
+  const plugin = objects.registry.get(pluginId);
+  if (!plugin || !isMisplaced(plugin, data, ground)) return null;
+  // Eine Ente ist oft längst woanders als dort, wo sie hingesetzt wurde
+  const from = plugin.roams ? object3D.position : { x: Number(data.x), z: Number(data.z) };
+  const place = findPlaceFor(ground, plugin, data, from, createFreeSpotTest(objects, inst, moved));
+  if (!place) return 'lost';
+  return { ...data, ...place, y: getPlaceHeight(ground, plugin, data, place.x, place.z) };
 }
 
 /**
- * Holt ein neu gesetztes Objekt aus dem Wasser. Von einer gemalten Gruppe bleibt nur, was im Trockenen
- * steht; liegt sie ganz im Wasser, wächst sie am Ufer.
+ * Holt ein neu gesetztes Objekt aus dem Wasser bzw. ein Wassertier hinein. Von einer gemalten Gruppe
+ * bleibt nur, was passend steht; passt gar nichts, wächst sie an der nächsten geeigneten Stelle.
  */
-export function settleAshore(
+export function settleInPlace(
   objects: SceneObjectManager,
   ground: ObjectGround,
   inst: PlacedObjectInstance
 ): void {
-  const ashore = moveAshore(inst, objects, ground);
-  if (ashore) {
-    objects.replaceData(inst.id, ashore);
+  const data = relocate(inst, objects, ground);
+  if (data === 'lost') {
+    objects.removeById(inst.id);
     return;
   }
-  if (!Array.isArray(inst.data.spots)) return;
+  if (data) {
+    objects.replaceData(inst.id, data);
+    return;
+  }
+  const plugin = objects.registry.get(inst.pluginId);
+  if (!Array.isArray(inst.data.spots) || plugin?.waterHabit === 'stands') return;
+  const isWaterPlant = plugin?.waterHabit === 'lives';
   const spots = inst.data.spots as Spot[];
   // Höher wächst Moos auf einem Stein, der aus dem Wasser schaut
   const isInWater = (s: Spot): boolean => ground.isWater(s.x, s.z) && s.y < WATER_LEVEL + 0.1;
-  if (!spots.some(isInWater)) return;
-  let dry = spots.filter((s) => !isInWater(s));
-  if (dry.length === 0) {
-    dry = spots.map((s) => {
-      const shore = scatterAshore(ground, s);
-      return { ...s, ...shore, y: ground.getHeightAt(shore.x, shore.z) + 0.02 };
+  let fitting = spots.filter((s) => isInWater(s) === isWaterPlant);
+  if (fitting.length === spots.length) return;
+  if (fitting.length === 0) {
+    fitting = spots.map((s) => {
+      const place = scatterSpot(ground, plugin, s);
+      return { ...s, ...place, y: getSpotHeight(ground, plugin, place) };
     });
   }
-  objects.replaceData(inst.id, { ...inst.data, spots: dry });
+  objects.replaceData(inst.id, { ...inst.data, spots: fitting });
+}
+
+/** Höhe, auf der ein Pflänzchen einer Gruppe wächst */
+export function getSpotHeight(
+  ground: GroundShape,
+  plugin: Pick<SceneObjectPlugin, 'waterHabit'> | undefined,
+  { x, z }: { x: number; z: number }
+): number {
+  return plugin?.waterHabit === 'lives' ? getSurfaceHeight(ground, x, z) : ground.getHeightAt(x, z) + 0.02;
 }
 
 /**
  * Führt alle Objekte nach, die auf dem Boden stehen, wenn dieser seine Form ändert. Wo jetzt Wasser
- * steht, rücken sie ans Ufer; nur Steine bleiben als Trittsteine liegen.
+ * steht, rücken sie ans Ufer, und Wassertiere suchen sich das nächste Wasser.
  */
 export class GroundFollower {
   private readonly previews: Array<{ object: THREE.Object3D; y: number; getShift: () => number }> = [];
@@ -198,19 +281,28 @@ export class GroundFollower {
     for (const { object, y, getShift } of this.previews) object.position.y = y + getShift();
   }
 
-  /** Übernimmt den neuen Boden in die Daten; Gruppen setzen dabei jedes Pflänzchen einzeln auf. */
-  public apply(): void {
+  /**
+   * Übernimmt den neuen Boden in die Daten; Gruppen setzen dabei jedes Pflänzchen einzeln auf.
+   * Liefert die Namen der Wassertiere und -pflanzen, die mit dem letzten Wasser verschwunden sind.
+   */
+  public apply(): string[] {
     for (const { object, y } of this.previews) object.position.y = y;
 
     const { registry } = this.objects;
     const all = [...this.objects.getAll()];
     const changed = new Map<PlacedObjectInstance, ObjectData>();
     const onStones = new Map<PlacedObjectInstance, boolean[]>();
+    const lost: PlacedObjectInstance[] = [];
 
     for (const inst of all) {
-      const ashore = moveAshore(inst, this.objects, this.ground, changed);
-      if (ashore) {
-        changed.set(inst, ashore);
+      const data = relocate(inst, this.objects, this.ground, changed);
+      if (data) {
+        if (data === 'lost') lost.push(inst);
+        else changed.set(inst, data);
+        continue;
+      }
+      if (this.isStranded(inst)) {
+        changed.set(inst, inst.data);
         continue;
       }
       const shift = this.getStandShift(inst, registry.get(inst.pluginId));
@@ -228,14 +320,19 @@ export class GroundFollower {
     }
 
     for (const inst of all) {
-      if (!this.hasSpotsOnGround(inst, registry.get(inst.pluginId))) continue;
+      const plugin = registry.get(inst.pluginId);
+      if (!this.hasSpotsOnGround(inst, plugin)) continue;
       const isOnStone = onStones.get(inst) ?? [];
       const data = changed.get(inst) ?? inst.data;
-      const spots = (data.spots as Spot[]).map((spot, i) => (isOnStone[i] ? spot : this.moveSpot(spot)));
-      if (spots.some((spot, i) => spot !== (data.spots as Spot[])[i])) changed.set(inst, { ...data, spots });
+      const old = data.spots as Spot[];
+      const spots = old.map((spot, i) => (isOnStone[i] ? spot : this.moveSpot(spot, plugin)));
+      if (plugin?.waterHabit === 'lives' && !spots.some((s) => this.ground.isWater(s.x, s.z))) lost.push(inst);
+      else if (spots.some((spot, i) => spot !== old[i])) changed.set(inst, { ...data, spots });
     }
 
     for (const [inst, data] of changed) this.objects.replaceData(inst.id, data);
+    for (const { id } of lost) this.objects.removeById(id);
+    return lost.map(({ pluginId }) => registry.get(pluginId)?.label ?? pluginId);
   }
 
   private createPreview(
@@ -248,8 +345,8 @@ export class GroundFollower {
       const [x, y, z] = [Number(inst.data.x), Number(inst.data.y), Number(inst.data.z)];
       // Bis der Strich fertig ist, treiben Tiere auf dem Wasser, statt darin zu verschwinden
       return () =>
-        canMoveAshore(inst, plugin) && this.ground.isWater(x, z)
-          ? WATER_LEVEL - y
+        isMisplaced(plugin, inst.data, this.ground)
+          ? getSurfaceHeight(this.ground, x, z) - y
           : this.getStandShift(inst, plugin);
     }
     const maxHeight = inst.pluginId === 'ivy' || inst.pluginId === 'moss' ? MAX_HEIGHT_ON_STONE : MAX_HEIGHT_ON_GROUND;
@@ -263,29 +360,42 @@ export class GroundFollower {
       spots.reduce((sum, s, i) => sum + getSurfaceHeight(this.ground, s.x, s.z) - old[i], 0) / spots.length;
   }
 
+  /** Ist ein Wassertier dorthin geschwommen, wo jetzt Land ist? Dann fängt es an seinem Platz neu an. */
+  private isStranded(inst: PlacedObjectInstance): boolean {
+    const { waterHabit, roams } = this.objects.registry.get(inst.pluginId) ?? {};
+    const isSwimming = waterHabit === 'lives' && (roams || inst.getTouchPoints !== undefined);
+    if (!isSwimming) return false;
+    return (inst.getTouchPoints?.() ?? [inst.object3D.position]).some(({ x, z }) => !this.ground.isWater(x, z));
+  }
+
   private hasSpotsOnGround(inst: PlacedObjectInstance, plugin: SceneObjectPlugin | undefined): boolean {
     return Array.isArray(inst.data.spots) && (plugin?.movement === 'ground' || inst.pluginId === 'moss');
   }
 
   /** Um so viel ändert sich die Höhe eines einzeln stehenden (oder schwebenden) Objekts */
-  private getStandShift({ pluginId, data }: PlacedObjectInstance, plugin: SceneObjectPlugin | undefined): number {
+  private getStandShift({ data }: PlacedObjectInstance, plugin: SceneObjectPlugin | undefined): number {
     if (plugin?.movement === 'air') {
       const [x, z] = [Number(data.cx), Number(data.cz)];
       return getSurfaceHeight(this.ground, x, z) - getSurfaceHeight(this.before, x, z);
     }
     if (plugin?.movement !== 'ground' || Array.isArray(data.spots)) return 0;
     const [x, y, z] = [Number(data.x), Number(data.y), Number(data.z)];
-    const old = getPlaceHeight(this.before, pluginId, data, x, z);
-    const next = getPlaceHeight(this.ground, pluginId, data, x, z);
+    const old = getPlaceHeight(this.before, plugin, data, x, z);
+    const next = getPlaceHeight(this.ground, plugin, data, x, z);
     // Wo sich der Boden nicht ändert, bleibt auch ein ungewöhnlich hoch gesetztes Objekt, wie es ist
     if (Math.abs(next - old) < 1e-4) return 0;
     return next + THREE.MathUtils.clamp(y - old, -MAX_LIFT, MAX_LIFT) - y;
   }
 
-  private moveSpot(old: Spot): Spot {
+  private moveSpot(old: Spot, plugin: SceneObjectPlugin | undefined): Spot {
+    if (plugin?.waterHabit === 'lives') {
+      if (this.ground.isWater(old.x, old.z)) return old;
+      const place = scatterInWater(this.ground, old);
+      return { ...old, ...place, y: getSpotHeight(this.ground, plugin, place) };
+    }
     const oldGround = this.before.getHeightAt(old.x, old.z);
     if (Math.abs(old.y - oldGround) > MAX_HEIGHT_ON_GROUND) return old;
-    const spot = { ...old, ...scatterAshore(this.ground, old) };
+    const spot = { ...old, ...scatterSpot(this.ground, plugin, old) };
     const shift = this.ground.getHeightAt(spot.x, spot.z) - oldGround;
     const normal = spot.nx === undefined ? null : this.ground.getNormalAt(spot.x, spot.z);
     const isTilted = normal !== null && this.isGroundTilted(spot);

@@ -6,7 +6,7 @@ import { projectWorldToScreen, type ScreenPoint } from '../src/editor/Projection
 import { readPose } from '../src/objects/objectPose';
 import { SceneObjectManager } from '../src/objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from '../src/objects/plugins';
-import type { PlacedObjectInstance, PlacementPayload } from '../src/objects/types';
+import type { PlacedObjectInstance, PlacementPayload, SceneObjectPlugin } from '../src/objects/types';
 import { createPresetSketch } from '../src/tree/species';
 import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
 
@@ -56,7 +56,8 @@ function createEditor() {
       getHeightAt: groundHeight,
       getNormalAt: () => new THREE.Vector3(0, 1, 0),
       isWater: () => false,
-      findShore: (x, z) => ({ x, z })
+      findShore: (x, z) => ({ x, z }),
+      findWater: () => null
     },
     onCommit: (done, undone) => {
       commits.push(`${done} / ${undone}`);
@@ -100,7 +101,9 @@ const boxOf = (object: THREE.Object3D): THREE.Box3 => {
 const sizeOf = (object: THREE.Object3D): THREE.Vector3 => boxOf(object).getSize(new THREE.Vector3());
 const plugins = registry.getAll();
 const movable = plugins.filter((p) => p.movement !== 'fixed');
-const onGround = plugins.filter((p) => p.movement === 'ground');
+// Was nur im Wasser lebt, prüft waterLife.test.ts auf einem richtigen See
+const isAshore = (p: SceneObjectPlugin): boolean => p.waterHabit !== 'lives';
+const onGround = plugins.filter((p) => p.movement === 'ground' && isAshore(p));
 
 describe('Objekte bearbeiten', () => {
   let t: ReturnType<typeof createEditor>;
@@ -425,7 +428,7 @@ describe('Objekte bearbeiten', () => {
     expect(b1).toEqual(b0);
   });
 
-  it.each(movable.map((p) => p.id))('%s: Verdoppeln stellt eine Kopie daneben', (id) => {
+  it.each(movable.filter(isAshore).map((p) => p.id))('%s: Verdoppeln stellt eine Kopie daneben', (id) => {
     const { place, editor, manager, commits } = t;
     const inst = place(id);
     editor.select(inst.id);

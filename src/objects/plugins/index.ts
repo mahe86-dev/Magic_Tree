@@ -1,13 +1,17 @@
 import { ObjectRegistry } from '../ObjectRegistry';
 import { BadgerPlugin } from './BadgerPlugin';
 import { DoePlugin, FawnPlugin, StagPlugin } from './DeerPlugins';
+import { DragonflyPlugin } from './DragonflyPlugin';
+import { DuckPlugin } from './DuckPlugin';
 import { FireflyPlugin } from './FireflyPlugin';
+import { FishPlugin } from './FishPlugin';
 import {
   BluebellPlugin,
   DaisyPlugin,
   SunflowerPlugin,
   TulipPlugin
 } from './FlowerPlugins';
+import { FrogPlugin } from './FrogPlugin';
 import { IvyPlugin } from './IvyPlugin';
 import { LianaPlugin } from './LianaPlugin';
 import { MolePlugin } from './MolePlugin';
@@ -29,6 +33,7 @@ import {
   SandstonePlugin
 } from './StonePlugins';
 import { TreeMushroomPlugin } from './TreeMushroomPlugin';
+import { ReedPlugin, WaterLilyPlugin } from './WaterPlantPlugins';
 
 /**
  * Registriert alle Standard-Baukasten-Module nach Kategorien geordnet.
@@ -46,6 +51,13 @@ export function createDefaultObjectRegistry(): ObjectRegistry {
   registry.register(FawnPlugin);
   registry.register(DoePlugin);
   registry.register(StagPlugin);
+  // Am und im Wasser
+  registry.register(DuckPlugin);
+  registry.register(FrogPlugin);
+  registry.register(FishPlugin);
+  registry.register(DragonflyPlugin);
+  registry.register(WaterLilyPlugin);
+  registry.register(ReedPlugin);
   // Pilze
   registry.register(MushroomPlugin);
   registry.register(ChanterellePlugin);

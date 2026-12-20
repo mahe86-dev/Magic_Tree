@@ -526,6 +526,7 @@ function makeStonePlugin(
     category: 'stones',
     placementMode: 'ground-shape',
     movement: 'ground',
+    waterHabit: 'stands',
     canTurn: true,
 
     createFromPlacement(

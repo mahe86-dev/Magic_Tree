@@ -64,11 +64,12 @@ import { findGroundContacts } from './environment/TerrainMap';
 import { WaterSurface } from './environment/WaterSurface';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { getShortGrassSpots } from './objects/grassClearance';
-import { getPlaceHeight, GroundFollower, settleAshore } from './objects/groundFollow';
+import { getPlaceHeight, GroundFollower, settleInPlace } from './objects/groundFollow';
 import { readScale } from './objects/objectPose';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
 import { createDefaultClearingStonePayloads } from './objects/plugins/StonePlugins';
+import { getFloatingObstacles } from './objects/swimming';
 import type { PlacementPayload } from './objects/types';
 import { createPresetSketch, SPECIES_CONFIGS, SPECIES_LIST } from './tree/species';
 import { generateTreeFromSketch } from './tree/TreeGenerator';
@@ -95,11 +96,18 @@ const GROUND_ONLY_PLUGIN_IDS = new Set([
   'mole',
   'fawn',
   'doe',
-  'stag'
+  'stag',
+  'duck',
+  'frog',
+  'fish',
+  'dragonfly',
+  'water-lily',
+  'reed'
 ]);
 const CATEGORY_TOAST_LABELS: Record<BaukastenFilterCategory, string> = {
   all: 'Alle Baukasten-Objekte',
   animals: 'Alle Tiere',
+  water: 'Alles am und im Wasser',
   mushrooms: 'Alle Pilze',
   plants: 'Alle Pflanzen',
   stones: 'Alle Steine',
@@ -193,7 +201,9 @@ function bootstrap(): void {
     wind,
     isNight: () => skySystem.isNightLike(),
     snowUniform,
-    getGroundHeight: (x, z) => groundClearing.getHeightAt(x, z)
+    getGroundHeight: (x, z) => groundClearing.getHeightAt(x, z),
+    water: groundClearing,
+    playSound: (id) => audioEngine.playOnce(id)
   });
 
   const spawnDefaultClearingStones = (): void => {
@@ -265,15 +275,21 @@ function bootstrap(): void {
       getShortGrassSpots(objectManager.getAll(), (x, z) => groundClearing.getHeightAt(x, z))
     );
     shedLeaves.setFootprints(footprints);
+    groundClearing.setFloatingObstacles(getFloatingObstacles(objectManager.getAll()));
   };
+
+  /** Liegt Schnee, sind auch Seen und Flüsse zugefroren */
+  const isSnowy = (): boolean => state.sky.weather === 'snow' || state.sky.season === 'winter';
 
   const syncAudioContext = (): void => {
     audioEngine.syncSceneContext({
-      activeAnimalIds: objectManager.getInstancesByCategory('animals').map((i) => i.pluginId),
+      activeAnimalIds: objectManager.getAll().map((i) => i.pluginId),
       mood: state.sky.mood,
       weather: state.sky.weather ?? 'none',
       windStrength: state.windStrength,
-      hasStormClouds: state.sky.stormClouds.length > 0
+      hasStormClouds: state.sky.stormClouds.length > 0,
+      hasRiver: groundClearing.water.hasRiver,
+      isFrozen: isSnowy()
     });
   };
 
@@ -302,6 +318,7 @@ function bootstrap(): void {
     state.canUndo = history.canUndo;
     state.canRedo = history.canRedo;
     state.hasTerrain = !groundClearing.terrain.isFlat || !groundClearing.water.isUnpainted;
+    state.hasWater = groundClearing.water.hasWater;
     objectEditor.refresh();
     state.emit();
   };
@@ -376,6 +393,8 @@ function bootstrap(): void {
       canUndo ? { label: '↩ Rückgängig', onClick: () => travelHistory('undo') } : undefined
     );
 
+  const describeLost = (names: string[]): string => `Ohne Wasser verschwunden: ${describeRemoved(names)}`;
+
   const applySkyAndClouds = (
     rebuildClouds = false,
     rebuildMist = false,
@@ -419,7 +438,7 @@ function bootstrap(): void {
     weatherSystem.setWeather(weather);
     waterSurface.setRaining(weather === 'rain');
     groundClearing.setSeason(season);
-    groundClearing.setSnowTarget(weather === 'snow' || season === 'winter');
+    groundClearing.setSnowTarget(isSnowy());
     currentTree?.setSeason(season, true);
     shedLeaves.setSeason(season);
     syncAudioContext();
@@ -628,7 +647,8 @@ function bootstrap(): void {
       const angle = state.editTab === 'tree' ? 0 : state.editAngleDeg;
       const views: Record<EditTab, EditView> = {
         tree: 'tree',
-        objects: 'tree',
+        // Von vorn ist ein See nur ein schmaler Streifen: Für alles am Wasser schräg von oben schauen
+        objects: state.objectCategory === 'water' ? 'terrain' : 'tree',
         terrain: 'terrain',
         sky: state.skyCategory === 'season' ? 'landscape' : 'sky'
       };
@@ -677,6 +697,17 @@ function bootstrap(): void {
 
       const plugin = registry.get(toolId);
       if (!plugin) return;
+      if (plugin.waterHabit === 'lives' && !groundClearing.water.hasWater) {
+        hud.showToast(`${plugin.icon} Hier fehlt noch Wasser`, {
+          label: '💧 Anlegen',
+          onClick: () => {
+            state.setTerrainTool('lake');
+            state.setEditTab('terrain');
+            syncEditCameraAndVisuals();
+          }
+        });
+        return;
+      }
 
       const payload: PlacementPayload = {};
       if (plugin.placementMode === 'branch-stroke') {
@@ -723,7 +754,7 @@ function bootstrap(): void {
         );
         if (payload.stoneShape) {
           const { position, ...size } = payload.stoneShape;
-          position.y = getPlaceHeight(groundClearing, plugin.id, size, position.x, position.z) - 0.04;
+          position.y = getPlaceHeight(groundClearing, plugin, size, position.x, position.z) - 0.04;
         }
       } else if (plugin.placementMode === 'branch-perch' || plugin.placementMode === 'tree-roam') {
         const tap = stroke[Math.floor(stroke.length / 2)];
@@ -749,7 +780,7 @@ function bootstrap(): void {
 
       const created = objectManager.spawnFromPlacement(plugin.id, payload);
       if (created) {
-        settleAshore(objectManager, groundClearing, created);
+        settleInPlace(objectManager, groundClearing, created);
         updateObjectMeta();
         commitStep('objects', `${plugin.label} hinzugefügt`, `${plugin.label} entfernt`);
         hud.showToast(`${plugin.icon} ${plugin.label} hinzugefügt`);
@@ -948,10 +979,11 @@ function bootstrap(): void {
       radius: (state.terrainTool === 'river' ? RIVER_RADII : TERRAIN_BRUSH_RADII)[state.terrainBrushSize]
     }),
     onSculpt: (region) => shedLeaves.followGround(region),
-    onCommit(tool) {
+    onCommit(tool, lost) {
       updateObjectMeta();
       const undone = isWaterTool(tool) ? 'Gewässer wieder wie vorher' : 'Boden wieder wie vorher';
-      commitStep('terrain', TERRAIN_STEP_LABELS[tool], undone);
+      const recorded = commitStep('terrain', TERRAIN_STEP_LABELS[tool], undone);
+      if (lost.length > 0) showRemovedToast(describeLost(lost), recorded);
     },
     onMessage: (text) => hud.showToast(text)
   });
@@ -1101,6 +1133,7 @@ function bootstrap(): void {
         }
       }
       state.activeCategoryCount = computeCategoryCount();
+      syncEditCameraAndVisuals();
       state.emit();
     },
 
@@ -1145,10 +1178,10 @@ function bootstrap(): void {
       terrainEditor.finish();
       const follower = createGroundFollower();
       groundClearing.loadGround('', '');
-      follower.apply();
+      const lost = follower.apply();
       updateObjectMeta();
       const recorded = commitStep('terrain', 'Boden zurückgesetzt', 'Gelände und Gewässer wieder da');
-      showRemovedToast('Boden zurückgesetzt', recorded);
+      showRemovedToast(lost.length > 0 ? describeLost(lost) : 'Boden zurückgesetzt', recorded);
     },
 
     onSelectSkyCategory(category: SkyCategory) {

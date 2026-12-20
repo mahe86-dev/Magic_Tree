@@ -9,7 +9,7 @@ import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
 import type { TreeSkeleton } from '../src/tree/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
-  it('enthält alle 26 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
+  it('enthält alle 32 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
     const registry = createDefaultObjectRegistry();
     expect(registry.getByCategory('animals').map((p) => p.id)).toEqual([
       'owl',
@@ -21,6 +21,14 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
       'fawn',
       'doe',
       'stag'
+    ]);
+    expect(registry.getByCategory('water').map((p) => p.id)).toEqual([
+      'duck',
+      'frog',
+      'fish',
+      'dragonfly',
+      'water-lily',
+      'reed'
     ]);
     expect(registry.getByCategory('mushrooms').map((p) => p.id)).toEqual([
       'mushroom',

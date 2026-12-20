@@ -25,6 +25,7 @@ describe('HUD-Neuaufbau', () => {
       (s) => s.setTerrainTool('lower'),
       (s) => s.setTerrainBrushSize('large'),
       (s) => (s.hasTerrain = true),
+      (s) => (s.hasWater = true),
       (s) => s.setSpecies('pine'),
       (s) => s.setFoliageStyle('abstract'),
       (s) => s.setTreeBrush('trunk'),

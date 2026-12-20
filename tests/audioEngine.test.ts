@@ -14,6 +14,9 @@ describe('AudioEngine & asset-abhängige Waldgeräusche', () => {
       'fawn',
       'mole',
       'badger',
+      'duck',
+      'frog',
+      'fish',
       'rabbit',
       'granite'
     ]);
@@ -23,7 +26,9 @@ describe('AudioEngine & asset-abhängige Waldgeräusche', () => {
     expect(groups.has('deer')).toBe(true);
     expect(groups.has('mole')).toBe(true);
     expect(groups.has('badger')).toBe(true);
-    expect(groups.size).toBe(6);
+    expect(groups.has('duck')).toBe(true);
+    expect(groups.has('frog')).toBe(true);
+    expect(groups.size).toBe(8);
   });
 
   it('begrenzt Lautstärke sauber auf 0..1 und läuft im stummen & aktiven Zustand fehlerfrei', () => {
@@ -97,25 +102,50 @@ function createAudioNode(): Record<string, unknown> {
   };
 }
 
-describe('Ton im Hintergrund', () => {
+function createEngine() {
+  const contexts: FakeAudioContext[] = [];
+  vi.stubGlobal('window', {
+    AudioContext: class extends FakeAudioContext {
+      constructor() {
+        super();
+        contexts.push(this);
+      }
+    },
+    addEventListener() {},
+    removeEventListener() {}
+  });
+  const engine = new AudioEngine(0.5, './');
+  engine.setVolume(0.5);
+  return { engine, state: () => contexts[0].state };
+}
+
+describe('Geräusche am Wasser', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  function createEngine() {
-    const contexts: FakeAudioContext[] = [];
-    vi.stubGlobal('window', {
-      AudioContext: class extends FakeAudioContext {
-        constructor() {
-          super();
-          contexts.push(this);
-        }
-      },
-      addEventListener() {},
-      removeEventListener() {}
+  it('lädt das Plätschern erst mit dem ersten Fluss und lässt es im Winter weg', async () => {
+    const loaded: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      loaded.push(url);
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
     });
-    const engine = new AudioEngine(0.5, './');
-    engine.setVolume(0.5);
-    return { engine, state: () => contexts[0].state };
-  }
+    const { engine } = createEngine();
+    const scene = { activeAnimalIds: [], mood: 'day', weather: 'none', windStrength: 0.3 } as const;
+    engine.syncSceneContext({ ...scene, activeAnimalIds: [] });
+    engine.syncSceneContext({ ...scene, activeAnimalIds: [], hasRiver: true, isFrozen: true });
+    expect(loaded.filter((url) => url.includes('brook'))).toEqual([]);
+    for (let i = 0; i < 3; i++) engine.syncSceneContext({ ...scene, activeAnimalIds: [], hasRiver: true });
+    await Promise.resolve();
+    expect(loaded.filter((url) => url.includes('brook'))).toHaveLength(1);
+
+    // Springen viele Fische kurz nacheinander, platscht es trotzdem nur ab und zu
+    for (let i = 0; i < 5; i++) engine.playOnce('splash');
+    expect(loaded.filter((url) => url.includes('splash'))).toHaveLength(1);
+    engine.dispose();
+  });
+});
+
+describe('Ton im Hintergrund', () => {
+  afterEach(() => vi.unstubAllGlobals());
 
   it('pausiert, solange der Tab verdeckt ist, und spielt danach weiter', () => {
     const { engine, state } = createEngine();

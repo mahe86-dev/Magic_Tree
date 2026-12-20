@@ -6,27 +6,10 @@ import { findGroundContacts, TERRAIN_RADIUS } from '../src/environment/TerrainMa
 import { decodeWater, getFlowMark, STILL_WATER, WATER_LEVEL, WaterMap } from '../src/environment/WaterMap';
 import type { WaterTool } from '../src/environment/WaterStroke';
 import { WaterSurface } from '../src/environment/WaterSurface';
-import { GroundFollower, settleAshore } from '../src/objects/groundFollow';
+import { GroundFollower, settleInPlace } from '../src/objects/groundFollow';
 import { createPresetSketch, SPECIES_LIST } from '../src/tree/species';
 import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
-import { createEditor, createScene, registry } from './groundScene';
-
-type Point = [x: number, z: number];
-
-/** Malt wie ein Finger: in kleinen Schritten von Ecke zu Ecke */
-const paint = (ground: GroundClearing, tool: WaterTool, radius: number, corners: Point[]) => {
-  const stroke = ground.startWaterStroke(tool, radius);
-  ground.extendWater(stroke, [{ x: corners[0][0], z: corners[0][1] }]);
-  for (let k = 1; k < corners.length; k++) {
-    const [[ax, az], [bx, bz]] = [corners[k - 1], corners[k]];
-    const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.3);
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      ground.extendWater(stroke, [{ x: ax + (bx - ax) * t, z: az + (bz - az) * t }]);
-    }
-  }
-  ground.finishWater(stroke);
-};
+import { createEditor, createScene, paint, registry, type Point } from './groundScene';
 
 const state = (ground: GroundClearing) => [ground.terrain.encode(), ground.water.encode()];
 
@@ -364,7 +347,7 @@ describe('Objekte am Wasser', () => {
     (data.spots ?? [data]) as Array<{ x: number; y: number; z: number }>;
   const onGround = registry.getAll().filter((p) => p.movement === 'ground');
   const stones = onGround.filter((p) => p.category === 'stones').map((p) => p.id);
-  const others = onGround.filter((p) => p.category !== 'stones').map((p) => p.id);
+  const others = onGround.filter((p) => p.waterHabit === undefined).map((p) => p.id);
 
   it.each(others)('%s rückt ans Ufer, wenn dort ein See entsteht', (id) => {
     const { ground, objects, place } = createScene();
@@ -416,7 +399,7 @@ describe('Objekte am Wasser', () => {
     paint(ground, 'lake', 3, [[9, 6]]);
     for (const id of ['rabbit', 'tulip', 'granite']) {
       const inst = place(id, 9, 6);
-      settleAshore(objects, ground, inst);
+      settleInPlace(objects, ground, inst);
       const spots = spotsOf(objects.getById(inst.id)!.data);
       expect(spots.some((p) => ground.isWater(p.x, p.z)), id).toBe(id === 'granite');
     }
@@ -428,7 +411,7 @@ describe('Objekte am Wasser', () => {
     });
     const row = objects.spawnFromPlacement('tulip', { surfaceHits: [hit(6), hit(7), hit(dry.z)] }, 5)!;
     const before = spotsOf(row.data);
-    settleAshore(objects, ground, row);
+    settleInPlace(objects, ground, row);
     const after = spotsOf(objects.getById(row.id)!.data);
     expect(after.length).toBeLessThan(before.length);
     expect(after.every((p) => before.some((q) => q.x === p.x && q.z === p.z))).toBe(true);

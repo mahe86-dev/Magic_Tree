@@ -452,6 +452,7 @@ export const SquirrelPlugin: SceneObjectPlugin = {
   category: 'animals',
   placementMode: 'branch-perch',
   movement: 'branch',
+  roams: true,
   canTurn: false,
 
   createFromPlacement(id: string, seed: number, payload: PlacementPayload, ctx: ObjectSceneContext) {

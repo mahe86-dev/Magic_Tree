@@ -4,6 +4,7 @@ import { projectWorldToScreen } from '../src/editor/ProjectionMapper';
 import { TerrainEditor } from '../src/editor/TerrainEditor';
 import { GroundClearing, type GroundTool } from '../src/environment/GroundClearing';
 import { findGroundContacts, type TerrainTool } from '../src/environment/TerrainMap';
+import type { WaterTool } from '../src/environment/WaterStroke';
 import { GroundFollower } from '../src/objects/groundFollow';
 import { SceneObjectManager } from '../src/objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from '../src/objects/plugins';
@@ -15,16 +16,36 @@ export const registry = createDefaultObjectRegistry();
 export const tree = generateTreeFromSketch('oak', createPresetSketch('oak'), 1337);
 export const contacts = findGroundContacts(tree.skeleton.nodes);
 
+export type Point = [x: number, z: number];
+
+/** Malt Wasser wie ein Finger: in kleinen Schritten von Ecke zu Ecke */
+export const paint = (ground: GroundClearing, tool: WaterTool, radius: number, corners: Point[]): void => {
+  const stroke = ground.startWaterStroke(tool, radius);
+  ground.extendWater(stroke, [{ x: corners[0][0], z: corners[0][1] }]);
+  for (let k = 1; k < corners.length; k++) {
+    const [[ax, az], [bx, bz]] = [corners[k - 1], corners[k]];
+    const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.3);
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      ground.extendWater(stroke, [{ x: ax + (bx - ax) * t, z: az + (bz - az) * t }]);
+    }
+  }
+  ground.finishWater(stroke);
+};
+
 /** Lichtung mit einer Eiche und Helfern zum Aufstellen und Formen */
 export function createScene() {
   const ground = new GroundClearing(new THREE.Scene(), new WindSystem());
   ground.setTreeContacts(contacts);
   for (const p of tree.skeleton.perchPoints) p.occupiedBy = null;
+  const snow = { value: 0 };
   const objects = new SceneObjectManager(new THREE.Scene(), registry, {
     getSkeleton: () => tree.skeleton,
     wind: new WindSystem(),
     isNight: () => false,
-    getGroundHeight: (x, z) => ground.getHeightAt(x, z)
+    getGroundHeight: (x, z) => ground.getHeightAt(x, z),
+    water: ground,
+    snowUniform: snow
   });
   const hit = (x: number, z: number) => ({
     position: new THREE.Vector3(x, ground.getHeightAt(x, z), z),
@@ -50,7 +71,7 @@ export function createScene() {
     for (let i = 0; i < seconds * 60; i++) ground.sculpt(tool, [{ x, z }], radius, 1.5 / 60);
     return follower;
   };
-  return { ground, objects, place, sculpt };
+  return { ground, objects, place, sculpt, snow };
 }
 
 export const bottomOf = (object: THREE.Object3D): number => {
@@ -70,6 +91,7 @@ export function createEditor(tool: GroundTool = 'raise', radius = 2) {
   const { ground, objects } = scene;
   const brush = { tool, radius };
   const commits: GroundTool[] = [];
+  const lost: string[] = [];
   const messages: string[] = [];
   const editor = new TerrainEditor({
     ground,
@@ -78,7 +100,10 @@ export function createEditor(tool: GroundTool = 'raise', radius = 2) {
     getSize: () => size,
     getBrush: () => brush,
     onSculpt: () => {},
-    onCommit: (t) => commits.push(t),
+    onCommit: (t, names) => {
+      commits.push(t);
+      lost.push(...names);
+    },
     onMessage: (text) => messages.push(text)
   });
   const onScreen = (x: number, z: number) =>
@@ -88,5 +113,5 @@ export function createEditor(tool: GroundTool = 'raise', radius = 2) {
       size.width,
       size.height
     );
-  return { ...scene, editor, brush, commits, messages, onScreen };
+  return { ...scene, editor, brush, commits, lost, messages, onScreen };
 }

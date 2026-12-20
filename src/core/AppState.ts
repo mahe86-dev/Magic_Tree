@@ -11,7 +11,14 @@ export type SkyTool = 'celestial' | 'clouds' | 'storm' | 'mist' | 'rainbow' | 'a
 export type SkyCategory = 'celestial' | 'season' | 'mood' | 'weather' | 'clouds' | 'effects';
 export type AuroraPaletteId = 'emerald' | 'violet' | 'ice' | 'rose';
 export type WeatherType = 'none' | 'rain' | 'snow';
-export type BaukastenFilterCategory = 'all' | 'animals' | 'mushrooms' | 'plants' | 'stones' | 'magic';
+export type BaukastenFilterCategory =
+  | 'all'
+  | 'animals'
+  | 'water'
+  | 'mushrooms'
+  | 'plants'
+  | 'stones'
+  | 'magic';
 
 export interface CloudStrokeData {
   id: string;
@@ -98,6 +105,8 @@ export interface AppStateSnapshot {
   terrainBrushSize: TerrainBrushSize;
   /** Wurde der Boden geformt oder ein Gewässer gemalt? */
   hasTerrain: boolean;
+  /** Gibt es einen See oder Fluss, in den Enten & Co. einziehen können? */
+  hasWater: boolean;
   skyCategory: SkyCategory;
   skyTool: SkyTool;
   auroraPalette: AuroraPaletteId;
@@ -145,6 +154,7 @@ export class AppState {
   public terrainTool: GroundTool = 'raise';
   public terrainBrushSize: TerrainBrushSize = 'medium';
   public hasTerrain = false;
+  public hasWater = false;
   public skyCategory: SkyCategory = 'celestial';
   public skyTool: SkyTool = 'celestial';
   public auroraPalette: AuroraPaletteId = 'emerald';
@@ -172,6 +182,7 @@ export class AppState {
       terrainTool: this.terrainTool,
       terrainBrushSize: this.terrainBrushSize,
       hasTerrain: this.hasTerrain,
+      hasWater: this.hasWater,
       skyCategory: this.skyCategory,
       skyTool: this.skyTool,
       auroraPalette: this.auroraPalette,

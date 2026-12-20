@@ -78,7 +78,10 @@ export function addSwayToVertexShader(vertexShader: string): string {
 }
 
 function applySway(material: THREE.Material, uniforms: SwayUniforms): void {
-  material.onBeforeCompile = (shader) => {
+  // Ein Schneefilm (siehe `applyTopSnowShader`) bleibt dabei erhalten
+  const previous = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    previous.call(material, shader, renderer);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = addSwayToVertexShader(shader.vertexShader);
   };

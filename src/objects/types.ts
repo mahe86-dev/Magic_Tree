@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
+import type { SceneWater } from '../environment/GroundClearing';
 import type { SnowUniform } from '../environment/snowShader';
 import type {
   BranchAnchorHit,
@@ -22,7 +23,13 @@ export type PlacementMode =
 /** Wo das Werkzeug „Bewegen“ ein Objekt hinsetzen darf; 'fixed' = fest verwachsen, nur entfernbar */
 export type ObjectMovement = 'ground' | 'branch' | 'bark' | 'air' | 'fixed';
 
-export type ObjectCategory = 'animals' | 'mushrooms' | 'plants' | 'stones' | 'magic';
+export type ObjectCategory = 'animals' | 'water' | 'mushrooms' | 'plants' | 'stones' | 'magic';
+
+/**
+ * Was ein Objekt am Boden mit Seen und Flüssen zu tun hat: Es steht darin auf dem Grund (Steine, Schilf),
+ * treibt darauf, wenn es nicht an Land sitzt (Frosch), oder lebt nur im Wasser (Ente, Seerose).
+ */
+export type WaterHabit = 'stands' | 'floats' | 'lives';
 
 export interface PlacementPayload {
   branchAnchors?: BranchAnchorHit[];
@@ -40,6 +47,9 @@ export interface ObjectSceneContext {
   isNight: () => boolean;
   snowUniform?: SnowUniform;
   getGroundHeight?: (x: number, z: number) => number;
+  water?: SceneWater;
+  /** Einmaliges Geräusch, das zu einer Bewegung gehört */
+  playSound?: (id: 'splash') => void;
 }
 
 export interface PlacedObjectInstance {
@@ -52,6 +62,8 @@ export interface PlacedObjectInstance {
   /** Serialisierbare Daten für Speichern/Laden */
   data: Record<string, unknown>;
   update?(dt: number, elapsed: number, ctx: ObjectSceneContext): void;
+  /** Stellen, an denen man das Objekt antippen kann, wenn es aus mehreren Tieren besteht */
+  getTouchPoints?(): THREE.Vector3[];
   onTreeChanged?(skeleton: TreeSkeleton): void;
   dispose(): void;
 }
@@ -64,6 +76,10 @@ export interface SceneObjectPlugin {
   category: ObjectCategory;
   placementMode: PlacementMode;
   movement: ObjectMovement;
+  /** Nur für `movement: 'ground'`; ohne Angabe weicht das Objekt dem Wasser aus */
+  waterHabit?: WaterHabit;
+  /** Wandert von selbst umher: Beim Bearbeiten zählt, wo es gerade ist, nicht wohin es gesetzt wurde */
+  roams?: boolean;
   /** false = richtet sich selbst aus (Spatz, Eichhörnchen) oder nach der Rinde (Baumpilz) */
   canTurn: boolean;
   /** Erzeugt eine Instanz aus einer interaktiven 2D-Edit-Eingabe */

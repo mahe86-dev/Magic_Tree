@@ -214,8 +214,10 @@ export class EditOverlay {
     if (!this.currentSkeleton) return;
 
     ctx.save();
-    // 2D-Projektion des echten 3D-Astskeletts als leuchtende Orientierung zeichnen
-    for (const seg of this.currentSkeleton.segments) {
+    // 2D-Projektion des echten 3D-Astskeletts als leuchtende Orientierung zeichnen.
+    // Für alles am Wasser spielen die Äste keine Rolle
+    const segments = state.objectCategory === 'water' ? [] : this.currentSkeleton.segments;
+    for (const seg of segments) {
       const a = projectWorldToScreen(seg.start, camera, this.width, this.height);
       const b = projectWorldToScreen(seg.end, camera, this.width, this.height);
 

@@ -1,6 +1,14 @@
 import type { SkyMood, WeatherType } from '../core/AppState';
 
-export type AnimalSoundGroup = 'owl' | 'sparrow' | 'squirrel' | 'deer' | 'mole' | 'badger';
+export type AnimalSoundGroup =
+  | 'owl'
+  | 'sparrow'
+  | 'squirrel'
+  | 'deer'
+  | 'mole'
+  | 'badger'
+  | 'duck'
+  | 'frog';
 
 export interface AudioSceneContext {
   /** Alle aktuell in der Szene vorhandenen Tier-Plugin-IDs (z. B. ['owl', 'sparrow', 'stag']) */
@@ -9,6 +17,10 @@ export interface AudioSceneContext {
   weather: WeatherType;
   windStrength: number;
   hasStormClouds?: boolean;
+  /** Fließt irgendwo ein Bach oder Fluss? */
+  hasRiver?: boolean;
+  /** Zugefroren: kein Plätschern, und die Frösche schlafen */
+  isFrozen?: boolean;
 }
 
 interface AnimalSoundSpec {
@@ -23,6 +35,20 @@ interface AnimalSoundSpec {
   nightBoost?: number;
   dayBoost?: number;
 }
+
+/** Ein Fisch platscht ins Wasser; der Aufschlag kommt ohne Einblenden */
+const SPLASH_SOUND = { gain: 0.2, reverbSend: 0.14, fadeIn: 0.004 };
+const SPLASH_FILES = ['audio/fish_splash_1.mp3', 'audio/fish_splash_2.mp3'];
+/** So lange bleibt es nach einem Platscher mindestens still, auch wenn viele Fische springen */
+const SPLASH_PAUSE = 5;
+const BROOK_FILE = 'audio/brook_loop.mp3';
+/**
+ * Das Plätschern wiederholt sich nach dieser Zeit. Die Datei läuft etwas länger weiter, damit die
+ * Schleife nicht genau an ihrem Anfang beginnen muss: Dort fügt MP3 eine kurze Stille ein.
+ */
+const BROOK_LOOP_SECONDS = 14;
+const BROOK_LOOP_START = 0.25;
+const BROOK_GAIN = 0.09;
 
 const THUNDER_SOUND_FILES = ['audio/thunder_distant_1.mp3', 'audio/thunder_distant_2.mp3'];
 
@@ -66,6 +92,21 @@ const ANIMAL_SOUND_SPECS: Record<AnimalSoundGroup, AnimalSoundSpec> = {
     interval: [22, 38],
     gain: 0.28,
     reverbSend: 0.16
+  },
+  duck: {
+    files: ['audio/duck_quack_1.mp3', 'audio/duck_quack_2.mp3'],
+    interval: [16, 32],
+    gain: 0.26,
+    reverbSend: 0.3,
+    nightBoost: 2.2
+  },
+  frog: {
+    files: ['audio/frog_croak_1.mp3', 'audio/frog_croak_2.mp3'],
+    interval: [13, 26],
+    gain: 0.26,
+    reverbSend: 0.32,
+    nightBoost: 0.6,
+    dayBoost: 1.3
   }
 };
 
@@ -120,6 +161,8 @@ export function resolveActiveAnimalSoundGroups(pluginIds: string[]): Set<AnimalS
     else if (id === 'stag' || id === 'doe' || id === 'fawn') groups.add('deer');
     else if (id === 'mole') groups.add('mole');
     else if (id === 'badger') groups.add('badger');
+    else if (id === 'duck') groups.add('duck');
+    else if (id === 'frog') groups.add('frog');
   }
   return groups;
 }
@@ -142,6 +185,7 @@ export class AudioEngine {
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
+  private brookGain: GainNode | null = null;
 
   // Mystischer Pad-Akkord
   private padOscs: OscillatorNode[] = [];
@@ -171,6 +215,7 @@ export class AudioEngine {
 
   private animalTimers = new Map<AnimalSoundGroup, number>();
   private globalSfxCooldown = 3.5;
+  private splashCooldown = 0;
 
   // Geladene SFX-AudioBuffer (lazy-loaded & gecacht)
   private readonly bufferCache = new Map<string, AudioBuffer | null>();
@@ -224,7 +269,9 @@ export class AudioEngine {
       mood: next.mood,
       weather: next.weather,
       windStrength: next.windStrength,
-      hasStormClouds: next.hasStormClouds ?? false
+      hasStormClouds: next.hasStormClouds ?? false,
+      hasRiver: next.hasRiver ?? false,
+      isFrozen: next.isFrozen ?? false
     };
 
     if (this.sceneState.hasStormClouds && this.ctx) {
@@ -234,6 +281,8 @@ export class AudioEngine {
     }
 
     const nextGroups = resolveActiveAnimalSoundGroups(next.activeAnimalIds);
+    // Im Winter schlafen die Frösche
+    if (next.isFrozen) nextGroups.delete('frog');
 
     // Neue Tiergruppen erhalten einen sanften ersten Timer + Buffer-Vorladen
     for (const group of nextGroups) {
@@ -297,6 +346,7 @@ export class AudioEngine {
 
     // 4. Vereinzelte, asset-abhängige Tiergeräusche
     this.globalSfxCooldown = Math.max(0, this.globalSfxCooldown - safeDt);
+    this.splashCooldown = Math.max(0, this.splashCooldown - safeDt);
     for (const group of this.activeGroups) {
       const prev = this.animalTimers.get(group) ?? 10;
       const next = prev - safeDt;
@@ -313,6 +363,18 @@ export class AudioEngine {
         this.animalTimers.set(group, next);
       }
     }
+  }
+
+  /** Spielt ein kurzes Geräusch, das zu einer Bewegung in der Szene gehört */
+  public playOnce(id: 'splash'): void {
+    if (id !== 'splash' || this.splashCooldown > 0 || this.volume <= 0.005) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    this.splashCooldown = SPLASH_PAUSE;
+    const file = SPLASH_FILES[Math.floor(Math.random() * SPLASH_FILES.length)];
+    const cached = this.bufferCache.get(file);
+    if (cached) this.playBuffer(cached, SPLASH_SOUND);
+    // Zu spät nachgeladen passt es nicht mehr zur Bewegung: Dann erst beim nächsten Mal
+    else void this.loadAudioBuffer(file);
   }
 
   public dispose(): void {
@@ -512,6 +574,24 @@ export class AudioEngine {
     this.rainGain = rainGain;
   }
 
+  /** Leises Bachplätschern als Dauerschleife; geladen wird es erst, wenn es einen Fluss gibt */
+  private startBrook(ctx: AudioContext, destination: AudioNode): void {
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.connect(destination);
+    this.brookGain = gain;
+    void this.loadAudioBuffer(BROOK_FILE).then((buffer) => {
+      if (!buffer || this.disposed) return;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = BROOK_LOOP_START;
+      source.loopEnd = BROOK_LOOP_START + BROOK_LOOP_SECONDS;
+      source.connect(gain);
+      source.start(0, BROOK_LOOP_START);
+    });
+  }
+
   private updateAmbientBeds(): void {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
@@ -527,6 +607,10 @@ export class AudioEngine {
       const targetRain = this.sceneState.weather === 'rain' ? 0.1 : 0;
       this.rainGain.gain.setTargetAtTime(targetRain, now, 0.6);
     }
+
+    const isFlowing = (this.sceneState.hasRiver && !this.sceneState.isFrozen) ?? false;
+    if (isFlowing && !this.brookGain && this.sfxBus) this.startBrook(this.ctx, this.sfxBus);
+    this.brookGain?.gain.setTargetAtTime(isFlowing ? BROOK_GAIN : 0, now, 0.9);
 
     if (this.padOscs.length > 0) {
       this.applyCurrentPadChord();
@@ -675,7 +759,10 @@ export class AudioEngine {
     });
   }
 
-  private playBuffer(buffer: AudioBuffer, spec: AnimalSoundSpec): void {
+  private playBuffer(
+    buffer: AudioBuffer,
+    spec: Pick<AnimalSoundSpec, 'gain' | 'reverbSend'> & { fadeIn?: number }
+  ): void {
     if (!this.ctx || !this.sfxBus) return;
     const now = this.ctx.currentTime;
 
@@ -689,7 +776,7 @@ export class AudioEngine {
     const dur = buffer.duration / src.playbackRate.value;
     const peak = spec.gain * this.randBetween(0.75, 1.05);
     env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(peak, now + Math.min(0.12, dur * 0.15));
+    env.gain.linearRampToValueAtTime(peak, now + Math.min(spec.fadeIn ?? 0.12, dur * 0.15));
     env.gain.setValueAtTime(peak, now + Math.max(0.15, dur - 0.25));
     env.gain.linearRampToValueAtTime(0.0001, now + dur);
 

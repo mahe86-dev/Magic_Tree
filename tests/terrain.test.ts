@@ -230,7 +230,7 @@ describe('Boden der Lichtung', () => {
 });
 
 describe('Objekte auf dem geformten Boden', () => {
-  const onGround = registry.getAll().filter((p) => p.movement === 'ground');
+  const onGround = registry.getAll().filter((p) => p.movement === 'ground' && p.waterHabit !== 'lives');
 
   it.each(onGround.map((p) => p.id))('%s geht mit hinauf und wieder hinunter', (id) => {
     const { ground, objects, place, sculpt } = createScene();

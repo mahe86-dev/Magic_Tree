@@ -10,7 +10,14 @@ import {
   type ObjectPose,
   type SurfaceSnap
 } from '../objects/objectPose';
-import { getPlaceHeight, getStandRadius, scatterAshore, type ObjectGround } from '../objects/groundFollow';
+import {
+  findPlaceFor,
+  getPlaceHeight,
+  getSpotHeight,
+  scatterAshore,
+  scatterSpot,
+  type ObjectGround
+} from '../objects/groundFollow';
 import type { SceneObjectManager } from '../objects/ObjectRegistry';
 import { getSurfaceHeight } from '../environment/GroundClearing';
 import { findPlantsOnStone } from '../objects/stonePlants';
@@ -157,7 +164,7 @@ export class ObjectEditor {
     this.restoreHighlight = null;
     const target = this.getTarget();
     if (!target) this.selectedId = null;
-    this.host.objects.pausedId = target?.plugin.movement === 'branch' ? target.inst.id : null;
+    this.host.objects.pausedId = target?.plugin.roams ? target.inst.id : null;
     if (target) {
       const { object3D } = target.inst;
       object3D.updateWorldMatrix(true, true);
@@ -280,7 +287,8 @@ export class ObjectEditor {
     }
     const data = applyPose(inst.data, from, to, plugin.canTurn, this.createSnap(inst, plugin, to));
     // Tiere bekommen ihren eigenen Rhythmus, sonst blinzeln und zucken beide im Gleichtakt
-    const seed = plugin.category === 'animals' ? Math.floor(Math.random() * 1_000_000) : inst.seed;
+    const isAnimal = plugin.category === 'animals' || plugin.category === 'water';
+    const seed = isAnimal ? Math.floor(Math.random() * 1_000_000) : inst.seed;
     const copy = this.host.objects.spawnFromData(inst.pluginId, seed, data);
     if (!copy) return;
     this.select(copy.id);
@@ -347,10 +355,12 @@ export class ObjectEditor {
     return best;
   }
 
-  /** Tiere auf dem Baum sitzen oft längst woanders als beim Setzen: Es zählt, wo sie gerade sind. */
+  /** Tiere sind oft längst woanders als beim Setzen: Es zählt, wo sie gerade sind. */
   private getLivePose(inst: PlacedObjectInstance, plugin: SceneObjectPlugin): ObjectPose {
     const pose = readPose(inst.data);
-    if (plugin.movement === 'branch') pose.center.copy(inst.object3D.position);
+    if (!plugin.roams) return pose;
+    pose.center.copy(inst.object3D.position);
+    if (plugin.canTurn) pose.rotY = inst.object3D.rotation.y;
     return pose;
   }
 
@@ -477,29 +487,25 @@ export class ObjectEditor {
       const surface = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
       return { ...from, center: hit.point.clone(), surface };
     }
-    return { ...from, center: this.placeOnGround(inst, hit.point, from.center), surface: UP.clone() };
+    const center = this.placeOnGround(inst, plugin, hit.point, from.center);
+    return { ...from, center, surface: UP.clone() };
   }
 
   private placeOnGround(
-    inst: PlacedObjectInstance,
+    { data }: PlacedObjectInstance,
+    plugin: SceneObjectPlugin,
     point: THREE.Vector3,
     old: THREE.Vector3
   ): THREE.Vector3 {
+    const { ground } = this.host;
     const center = new THREE.Vector3(point.x, 0, point.z).clampLength(0, MAX_GROUND_DISTANCE);
-    // Im Wasser liegen nur Steine, alles andere rutscht am Ufer entlang
-    if (this.host.objects.registry.get(inst.pluginId)?.category !== 'stones') {
-      const margin = getStandRadius(inst.pluginId, inst.data) + 0.25;
-      Object.assign(center, this.host.ground.findShore(center.x, center.z, margin));
-    }
+    // Landtiere rutschen am Ufer entlang, Wassertiere bleiben auf der anderen Seite davon
+    Object.assign(center, findPlaceFor(ground, plugin, data, center) ?? { x: old.x, z: old.z });
     this.keepOutOfTrunk(center);
     // Steine stecken etwas im Boden, Pilze stehen knapp darüber: Dieser Versatz bleibt erhalten
-    const lift = THREE.MathUtils.clamp(old.y - this.getStandHeight(inst, old), -0.1, 0.1);
-    center.y = this.getStandHeight(inst, center) + lift;
+    const lift = THREE.MathUtils.clamp(old.y - getPlaceHeight(ground, plugin, data, old.x, old.z), -0.1, 0.1);
+    center.y = getPlaceHeight(ground, plugin, data, center.x, center.z) + lift;
     return center;
-  }
-
-  private getStandHeight({ pluginId, data }: PlacedObjectInstance, { x, z }: THREE.Vector3): number {
-    return getPlaceHeight(this.host.ground, pluginId, data, x, z);
   }
 
   private keepOutOfTrunk(point: THREE.Vector3): void {
@@ -529,8 +535,8 @@ export class ObjectEditor {
     if (plugin.category !== 'mushrooms') {
       return (point, normal) => {
         this.keepOutOfTrunk(point);
-        Object.assign(point, scatterAshore(this.host.ground, point));
-        point.y = this.host.ground.getHeightAt(point.x, point.z) + 0.02;
+        Object.assign(point, scatterSpot(this.host.ground, plugin, point));
+        point.y = getSpotHeight(this.host.ground, plugin, point);
         return { point, normal };
       };
     }
@@ -598,7 +604,7 @@ export class ObjectEditor {
     }
     for (const side of [1, -1]) {
       const beside = from.center.clone().addScaledVector(right, gap * side);
-      const center = this.placeOnGround(inst, beside, from.center);
+      const center = this.placeOnGround(inst, plugin, beside, from.center);
       if (center.distanceTo(from.center) > gap * 0.6) return { ...from, center };
     }
     return null;
@@ -618,6 +624,7 @@ function meanNormal(data: Record<string, unknown>): THREE.Vector3 {
 
 /** Stellen, an denen man ein Objekt auch knapp daneben noch erwischt */
 function getTouchPoints(inst: PlacedObjectInstance): THREE.Vector3[] {
+  if (inst.getTouchPoints) return inst.getTouchPoints();
   if (inst.pluginId === 'firefly') {
     return inst.object3D.children.map((bug) => bug.getWorldPosition(new THREE.Vector3()));
   }
