@@ -90,7 +90,7 @@ const TERRAIN_TOOL_OPTIONS: Array<{ id: GroundTool; label: string; title: string
   { id: 'lower', label: '⬇️ Absenken', title: 'Mulden und Gräben formen' },
   { id: 'smooth', label: '〰️ Glätten', title: 'Kanten und Buckel weich auslaufen lassen' },
   { id: 'lake', label: '💧 See', title: 'Einen See oder Teich malen' },
-  { id: 'river', label: '🌊 Fluss', title: 'Einen Fluss ziehen; er fließt in die Richtung, in die du malst' },
+  { id: 'river', label: '🌊 Fluss', title: 'Einen Fluss ziehen; er fließt zum See oder in die Richtung, in die du malst' },
   { id: 'drain', label: '🧽 Wasser weg', title: 'Seen und Flüsse wieder zuschütten' }
 ];
 
@@ -1062,7 +1062,7 @@ export class HudController {
         lower: `${press}: Der Boden sinkt. Der Platz am Baum ist gesperrt.`,
         smooth: `${press}: Kanten werden weich. Der Platz am Baum ist gesperrt.`,
         lake: '💧 Male die Fläche oder nur den Umriss deines Sees auf die Wiese.',
-        river: '🌊 Zieh eine Linie über die Wiese: In diese Richtung fließt das Wasser.',
+        river: '🌊 Zieh eine Linie über die Wiese. Trifft sie einen See, fließt das Wasser dorthin.',
         drain: '🧽 Wisch über einen See oder Fluss: Dort wird wieder Wiese daraus.'
       };
       return hints[state.terrainTool];

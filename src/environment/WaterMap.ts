@@ -1,3 +1,4 @@
+import { directRivers, NEIGHBORS } from './riverFlow';
 import {
   getGridPoint,
   GRID_SIZE,
@@ -25,13 +26,18 @@ const DIRECTIONS = 254;
 /** Weiter entferntes Wasser zählt nirgends mehr */
 export const MAX_WATER_DISTANCE = 3;
 
-const NEIGHBORS = [-SIZE - 1, -SIZE, -SIZE + 1, -1, 1, SIZE - 1, SIZE, SIZE + 1];
-
-/** Markierung für fließendes Wasser; die Richtung zeigt flussabwärts */
+/** Markierung für fließendes Wasser; die Richtung zeigt flussabwärts, wie gemalt */
 export function getFlowMark(dx: number, dz: number): number {
   const turn = (Math.atan2(dz, dx) / (Math.PI * 2) + 1) % 1;
   return 2 + (Math.round(turn * DIRECTIONS) % DIRECTIONS);
 }
+
+/** Zu jeder Markierung die gemalte Richtung, null für stehendes Wasser */
+const PAINTED_DIRECTIONS = Array.from({ length: DIRECTIONS + 2 }, (_, mark) => {
+  if (mark <= STILL_WATER) return null;
+  const angle = ((mark - 2) / DIRECTIONS) * Math.PI * 2;
+  return { x: Math.cos(angle), z: Math.sin(angle) };
+});
 
 /**
  * Wo Wasser steht. Gemalt wird nur, woher es kommt. Von dort läuft es in jede angrenzende Mulde, die
@@ -201,13 +207,7 @@ export class WaterMap {
 
   private directFlow(wetIndices: readonly number[]): void {
     const { flows, marks } = this;
-    flows.fill(0);
-    for (const i of wetIndices) {
-      if (marks[i] <= STILL_WATER) continue;
-      const angle = ((marks[i] - 2) / DIRECTIONS) * Math.PI * 2;
-      flows[i * 2] = Math.cos(angle);
-      flows[i * 2 + 1] = Math.sin(angle);
-    }
+    flows.set(directRivers(this.wet, wetIndices, (i) => PAINTED_DIRECTIONS[marks[i]]));
     // Zweimal mit den Nachbarn mitteln: In Kurven und an Mündungen dreht die Strömung allmählich
     for (let pass = 0; pass < 2; pass++) {
       const old = flows.slice();

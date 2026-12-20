@@ -190,6 +190,143 @@ describe('Seen und Flüsse', () => {
   });
 });
 
+describe('Fließrichtung', () => {
+  const create = (strokes: Array<[WaterTool, number, Point[]]>) => {
+    const { ground } = createScene();
+    for (const [tool, radius, corners] of strokes) paint(ground, tool, radius, corners);
+    /** Strömung an einer Stelle in Richtung (dx, dz): 1 = genau dorthin, -1 = genau dagegen */
+    const along = ([x, z]: Point, [dx, dz]: Point): number => {
+      const i = Math.round((z + 24) / 0.5) * 97 + Math.round((x + 24) / 0.5);
+      const { flows } = ground.water;
+      return (flows[i * 2] * dx + flows[i * 2 + 1] * dz) / Math.hypot(dx, dz);
+    };
+    /** Schwächste Strömung auf einem Weg in dessen Richtung */
+    const follow = (path: Point[], margin = 1): number => {
+      let weakest = Infinity;
+      path.slice(1).forEach((b, k) => {
+        const a = path[k];
+        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (let d = margin; d <= length - margin; d += 0.5) {
+          const at: Point = [a[0] + ((b[0] - a[0]) * d) / length, a[1] + ((b[1] - a[1]) * d) / length];
+          weakest = Math.min(weakest, along(at, [b[0] - a[0], b[1] - a[1]]));
+        }
+      });
+      return weakest;
+    };
+    return { ground, along, follow };
+  };
+  const ring = (radius: number, steps = 24, turns = 1): Point[] =>
+    Array.from({ length: steps * turns + 1 }, (_, i) => {
+      const angle = (i / steps) * Math.PI * 2;
+      return [Math.cos(angle) * radius, Math.sin(angle) * radius];
+    });
+
+  it('bleibt bei einem einzelnen Strich, wie er gemalt wurde, auch in Kurven', () => {
+    const path: Point[] = [[-14, -6], [-10, 4], [0, 9], [10, 8], [14, -2]];
+    for (const corners of [path, [...path].reverse()]) {
+      expect(create([['river', 1.2, corners]]).follow(corners)).toBeGreaterThan(0.6);
+    }
+  });
+
+  it('macht aus gegeneinander gemalten Strichen einen Fluss in eine Richtung', () => {
+    // Der längere Strich entscheidet
+    const apart = create([['river', 1.2, [[-3, 9], [-14, 9]]], ['river', 1.2, [[-3, 9], [3, 9]]]]);
+    expect(apart.follow([[2, 9], [-13, 9]])).toBeGreaterThan(0.7);
+    const together = create([['river', 1.2, [[-14, 9], [-3, 9]]], ['river', 1.2, [[4, 9], [-3, 9]]]]);
+    expect(together.follow([[-13, 9], [3, 9]])).toBeGreaterThan(0.7);
+  });
+
+  it('führt immer zum See, egal wie herum gemalt wurde und von wie vielen Seiten', () => {
+    const lake: [WaterTool, number, Point[]] = ['lake', 3, [[0, 11]]];
+    const left: Point[] = [[-15, 4], [-9, 8], [-3, 11]];
+    const right: Point[] = [[15, 4], [9, 8], [3, 11]];
+    for (const isReversed of [false, true]) {
+      const turn = (p: Point[]): Point[] => (isReversed ? [...p].reverse() : p);
+      for (const strokes of [[lake, ['river', 1.2, turn(left)], ['river', 1.2, turn(right)]],
+        [['river', 1.2, turn(left)], ['river', 1.2, turn(right)], lake]] as Array<Parameters<typeof create>[0]>) {
+        const { follow, ground } = create(strokes);
+        expect(follow([[-15, 4], [-9, 8], [-4, 10.5]])).toBeGreaterThan(0.6);
+        expect(follow([[15, 4], [9, 8], [4, 10.5]])).toBeGreaterThan(0.6);
+        expect(ground.water.getFlowAt(0, 11)).toBe(0);
+      }
+    }
+  });
+
+  it('fließt durch mehrere Seen hindurch in eine Richtung', () => {
+    const lakes: Array<[WaterTool, number, Point[]]> = [
+      ['lake', 2.4, [[-14, 9]]],
+      ['lake', 2.4, [[0, 11]]],
+      ['lake', 2.4, [[14, 9]]]
+    ];
+    const west: Point[] = [[-12, 9], [-2, 11]];
+    const east: Point[] = [[2, 11], [12, 9]];
+    const check = (a: Point[], b: Point[], radius = 1.2) =>
+      create([...lakes, ['river', radius, a], ['river', radius, b]]);
+    const back = (p: Point[]): Point[] => [...p].reverse();
+    expect(check(west, east).follow([[-11, 9.2], [-3, 10.8]])).toBeGreaterThan(0.7);
+    expect(check(west, east).follow([[3, 10.8], [11, 9.2]])).toBeGreaterThan(0.7);
+    expect(check(back(west), back(east)).follow([[-3, 10.8], [-11, 9.2]])).toBeGreaterThan(0.7);
+    expect(check(back(west), back(east)).follow([[11, 9.2], [3, 10.8]])).toBeGreaterThan(0.7);
+    // Beide zur Mitte oder beide von ihr weg: Auch dann gibt es nur eine Richtung
+    for (const mixed of [check(west, back(east)), check(back(west), east)]) {
+      const first = mixed.along([-7, 10], [10, 2]);
+      const second = mixed.along([7, 10], [10, -2]);
+      expect(Math.abs(first)).toBeGreaterThan(0.7);
+      expect(Math.sign(first)).toBe(Math.sign(second));
+    }
+  });
+
+  it('fließt in zwei Armen zwischen denselben Seen gleich herum', () => {
+    const { along } = create([
+      ['lake', 2.4, [[-11, 9]]],
+      ['lake', 2.4, [[11, 9]]],
+      ['river', 1.2, [[-10, 8], [-4, 5.8], [4, 5.8], [10, 8]]],
+      ['river', 1.2, [[10, 10], [4, 14], [-4, 14], [-10, 10]]]
+    ]);
+    expect(Math.abs(along([0, 5.8], [1, 0]))).toBeGreaterThan(0.7);
+    expect(Math.sign(along([0, 5.8], [1, 0]))).toBe(Math.sign(along([0, 14], [1, 0])));
+  });
+
+  it('umspült Inseln auf beiden Seiten flussabwärts', () => {
+    const { ground, follow, along } = create([
+      ['river', 1.9, [[-15, 9], [-5, 9]]],
+      ['river', 1, [[-6, 9], [-3, 6.5], [3, 6.5], [6, 9]]],
+      ['river', 1, [[6, 9], [3, 12.5], [-3, 12.5], [-6, 9]]],
+      ['river', 1.9, [[5, 9], [15, 9]]]
+    ]);
+    expect(ground.isWater(0, 9.5)).toBe(false);
+    expect(follow([[-14, 9], [-6, 9]])).toBeGreaterThan(0.5);
+    expect(along([0, 6.5], [1, 0])).toBeGreaterThan(0.7);
+    expect(along([0, 12.5], [1, 0])).toBeGreaterThan(0.7);
+    expect(follow([[6, 9], [14, 9]])).toBeGreaterThan(0.5);
+  });
+
+  it('nimmt Nebenflüsse auf, auch wenn sie vom Hauptfluss weg gemalt wurden und ein See wartet', () => {
+    const { follow } = create([
+      ['lake', 3, [[13, 8]]],
+      ['river', 1.2, [[-15, 8], [11, 8]]],
+      ['river', 1.2, [[-4, 8], [-9, 15]]]
+    ]);
+    expect(follow([[-14, 8], [10, 8]])).toBeGreaterThan(0.4);
+    expect(follow([[-9, 15], [-5, 9.4]])).toBeGreaterThan(0.6);
+  });
+
+  it('fließt in einem Ring um den Baum überall gleich herum, mit und ohne See', () => {
+    for (const isReversed of [false, true]) {
+      const path = isReversed ? ring(9).reverse() : ring(9);
+      const strokes: Parameters<typeof create>[0] = [['river', 1.2, path]];
+      for (const { along } of [create(strokes), create([...strokes, ['lake', 2.6, [[0, 10]]]])]) {
+        for (let angle = 0; angle < Math.PI * 2; angle += 0.2) {
+          if (Math.abs(angle - Math.PI / 2) < 0.55) continue;
+          const tangent: Point = [-Math.sin(angle), Math.cos(angle)];
+          const flow = along([Math.cos(angle) * 9, Math.sin(angle) * 9], tangent);
+          expect(isReversed ? -flow : flow, `Winkel ${angle.toFixed(1)}`).toBeGreaterThan(0.5);
+        }
+      }
+    }
+  });
+});
+
 describe('Gespeicherte Gewässer', () => {
   it('speichert Markierungen kurz und verlustfrei', () => {
     const map = new WaterMap();
