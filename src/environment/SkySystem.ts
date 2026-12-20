@@ -17,6 +17,10 @@ interface MoodPalette {
   rimIntensity: number;
   starIntensity: number;
   haloColor: THREE.Color;
+  /** Wie stark Sonne oder Mond den Himmel um sich herum aufhellen */
+  haloStrength: number;
+  /** Leuchtkraft über 1: Nur so hebt sich die Scheibe vom hellen Himmel ab */
+  sunColor: THREE.Color;
   cloudTint: THREE.Color;
   cloudShadow: THREE.Color;
   bloomStrength: number;
@@ -30,36 +34,40 @@ const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
     fog: new THREE.Color(0x14223a),
     fogDensity: 0.015,
     lightColor: new THREE.Color(0xb8d4ff),
-    lightIntensity: 1.8,
+    lightIntensity: 1.45,
     hemiSky: new THREE.Color(0x4b6fa8),
     hemiGround: new THREE.Color(0x13221d),
-    hemiIntensity: 0.85,
+    hemiIntensity: 0.68,
     rimColor: new THREE.Color(0x6ad6c8),
-    rimIntensity: 1.0,
+    rimIntensity: 0.85,
     starIntensity: 1.0,
     haloColor: new THREE.Color(0xc8e4ff),
-    cloudTint: new THREE.Color(0x6a86b0),
+    haloStrength: 0.13,
+    sunColor: new THREE.Color(0xffe9a0).multiplyScalar(1.9),
+    cloudTint: new THREE.Color(0x5a749e),
     cloudShadow: new THREE.Color(0x1a2844),
-    bloomStrength: 0.48
+    bloomStrength: 0.4
   },
   twilight: {
     zenith: new THREE.Color(0x171235),
-    mid: new THREE.Color(0x522959),
-    horizon: new THREE.Color(0xe67e5e),
+    mid: new THREE.Color(0x482450),
+    horizon: new THREE.Color(0xd06a52),
     fog: new THREE.Color(0x3a2544),
     fogDensity: 0.0135,
     lightColor: new THREE.Color(0xffa970),
-    lightIntensity: 2.5,
+    lightIntensity: 2.0,
     hemiSky: new THREE.Color(0x9b6496),
     hemiGround: new THREE.Color(0x211e2b),
-    hemiIntensity: 0.9,
+    hemiIntensity: 0.72,
     rimColor: new THREE.Color(0xffc978),
-    rimIntensity: 1.35,
+    rimIntensity: 1.05,
     starIntensity: 0.45,
     haloColor: new THREE.Color(0xffb86b),
-    cloudTint: new THREE.Color(0xf4a082),
+    haloStrength: 0.21,
+    sunColor: new THREE.Color(0xffbe74).multiplyScalar(2),
+    cloudTint: new THREE.Color(0xe0917a),
     cloudShadow: new THREE.Color(0x442a4d),
-    bloomStrength: 0.44
+    bloomStrength: 0.36
   },
   dawn: {
     zenith: new THREE.Color(0x284b7a),
@@ -76,9 +84,11 @@ const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
     rimIntensity: 1.5,
     starIntensity: 0.08,
     haloColor: new THREE.Color(0xffe5b0),
+    haloStrength: 0.2,
+    sunColor: new THREE.Color(0xffdf9c).multiplyScalar(1.9),
     cloudTint: new THREE.Color(0xffe4cc),
     cloudShadow: new THREE.Color(0x7c8ead),
-    bloomStrength: 0.32
+    bloomStrength: 0.28
   },
   day: {
     zenith: new THREE.Color(0x2b6cb0),
@@ -95,13 +105,34 @@ const MOOD_PALETTES: Record<SkyMood, MoodPalette> = {
     rimIntensity: 1.8,
     starIntensity: 0.0,
     haloColor: new THREE.Color(0xfff3c4),
+    haloStrength: 0.19,
+    sunColor: new THREE.Color(0xffe9a0).multiplyScalar(1.9),
     cloudTint: new THREE.Color(0xf8fbff),
     cloudShadow: new THREE.Color(0x9bb8cf),
-    bloomStrength: 0.25
+    bloomStrength: 0.22
   }
 };
 
 export const SKY_RADIUS = 135;
+
+/** Farbe des Himmels in einer Richtung, samt Schein um Sonne oder Mond. Das Wasser spiegelt denselben. */
+export const SKY_COLOR_GLSL = /* glsl */ `
+  uniform vec3 uZenith;
+  uniform vec3 uMid;
+  uniform vec3 uHorizon;
+  uniform vec3 uHaloColor;
+  uniform float uHaloStrength;
+  uniform vec3 uCelestialDir;
+
+  vec3 getSkyColor(vec3 dir, float innerGlow) {
+    float h = clamp(dir.y, 0.0, 1.0);
+    vec3 color = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+    color = mix(color, uZenith, smoothstep(0.24, 0.85, h));
+    float toward = max(dot(dir, uCelestialDir), 0.0);
+    float glow = pow(toward, 12.0) * 0.7 + pow(toward, 140.0) * innerGlow;
+    return color + uHaloColor * uHaloStrength * glow;
+  }
+`;
 
 /**
  * Erzeugt die prozedurale Himmelskuppel (GLSL-Shader mit Sternen & Halo),
@@ -117,7 +148,7 @@ export class SkySystem {
   private readonly skyMaterial: THREE.ShaderMaterial;
   private readonly celestialGroup = new THREE.Group();
   private readonly moonMesh: THREE.Mesh;
-  private readonly sunMesh: THREE.Mesh;
+  private readonly sunMesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   private readonly haloSprite: THREE.Sprite;
 
   private body: SkyBodyType = 'sun';
@@ -138,6 +169,7 @@ export class SkySystem {
         uMid: { value: MOOD_PALETTES.day.mid.clone() },
         uHorizon: { value: MOOD_PALETTES.day.horizon.clone() },
         uHaloColor: { value: MOOD_PALETTES.day.haloColor.clone() },
+        uHaloStrength: { value: MOOD_PALETTES.day.haloStrength },
         uCelestialDir: { value: this.celestialDir.clone() },
         uStarIntensity: { value: 0.0 },
         uTime: { value: 0 }
@@ -151,11 +183,7 @@ export class SkySystem {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uZenith;
-        uniform vec3 uMid;
-        uniform vec3 uHorizon;
-        uniform vec3 uHaloColor;
-        uniform vec3 uCelestialDir;
+        ${SKY_COLOR_GLSL}
         uniform float uStarIntensity;
         uniform float uTime;
         varying vec3 vWorldDir;
@@ -168,16 +196,7 @@ export class SkySystem {
 
         void main() {
           vec3 dir = normalize(vWorldDir);
-          float h = clamp(dir.y, 0.0, 1.0);
-
-          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
-          col = mix(col, uZenith, smoothstep(0.24, 0.85, h));
-
-          // Sanfter atmosphärischer Schein um Sonne oder Mond
-          float cDot = max(dot(dir, normalize(uCelestialDir)), 0.0);
-          float softHalo = pow(cDot, 10.0) * 0.42;
-          float tightHalo = pow(cDot, 90.0) * 0.55;
-          col += uHaloColor * (softHalo + tightHalo);
+          vec3 col = getSkyColor(dir, 1.0);
 
           // Prozeduraler Sternenhimmel bei Nacht/Dämmerung
           if (uStarIntensity > 0.01 && dir.y > 0.03) {
@@ -210,7 +229,8 @@ export class SkySystem {
       new THREE.SphereGeometry(5.6, 28, 28),
       new THREE.MeshBasicMaterial({
         map: moonTexture,
-        color: new THREE.Color(0xeef6ff),
+        // Etwas unter Weiß, sonst überstrahlt der Mond seine eigenen Krater
+        color: new THREE.Color(0xeef6ff).multiplyScalar(0.88),
         fog: false
       })
     );
@@ -218,7 +238,7 @@ export class SkySystem {
     this.sunMesh = new THREE.Mesh(
       new THREE.SphereGeometry(6.2, 28, 28),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xfff1c2),
+        color: MOOD_PALETTES.day.sunColor.clone(),
         fog: false
       })
     );
@@ -228,13 +248,11 @@ export class SkySystem {
         map: this.createGlowSpriteTexture(),
         color: new THREE.Color(0xd2e9ff),
         transparent: true,
-        opacity: 0.62,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: false
       })
     );
-    this.haloSprite.scale.set(34, 34, 1);
 
     this.celestialGroup.add(this.moonMesh, this.sunMesh, this.haloSprite);
     this.group.add(this.celestialGroup);
@@ -301,14 +319,17 @@ export class SkySystem {
 
     this.moonMesh.visible = this.body === 'moon';
     this.sunMesh.visible = this.body === 'sun';
+    this.sunMesh.material.color.copy(palette.sunColor);
     this.haloSprite.material.color.copy(palette.haloColor);
-    this.haloSprite.scale.setScalar(this.body === 'sun' ? 42 : 32);
+    this.haloSprite.material.opacity = palette.haloStrength;
+    this.haloSprite.scale.setScalar(this.body === 'sun' ? 29 : 24);
 
     // Shader-Farben & Nebel aktualisieren
     this.skyMaterial.uniforms.uZenith.value.copy(palette.zenith);
     this.skyMaterial.uniforms.uMid.value.copy(palette.mid);
     this.skyMaterial.uniforms.uHorizon.value.copy(palette.horizon);
     this.skyMaterial.uniforms.uHaloColor.value.copy(palette.haloColor);
+    this.skyMaterial.uniforms.uHaloStrength.value = palette.haloStrength;
     this.skyMaterial.uniforms.uCelestialDir.value.copy(this.celestialDir);
     this.skyMaterial.uniforms.uStarIntensity.value = palette.starIntensity;
 
@@ -344,8 +365,8 @@ export class SkySystem {
 
   /** Farben des Himmels, damit er sich im Wasser spiegeln kann; sie folgen jeder Änderung von selbst */
   public get skyUniforms(): Record<string, THREE.IUniform> {
-    const { uZenith, uMid, uHorizon, uHaloColor, uCelestialDir } = this.skyMaterial.uniforms;
-    return { uZenith, uMid, uHorizon, uHaloColor, uCelestialDir };
+    const { uZenith, uMid, uHorizon, uHaloColor, uHaloStrength, uCelestialDir } = this.skyMaterial.uniforms;
+    return { uZenith, uMid, uHorizon, uHaloColor, uHaloStrength, uCelestialDir };
   }
 
   public getCloudPalette(): { tint: THREE.Color; shadow: THREE.Color; celestialDir: THREE.Vector3 } {
@@ -383,13 +404,13 @@ export class SkySystem {
 
       // Sanfte prozedurale Krater
       const craters = [
-        [0.32, 0.36, 22, 0.14],
-        [0.62, 0.28, 18, 0.12],
-        [0.54, 0.58, 28, 0.15],
-        [0.25, 0.64, 15, 0.11],
-        [0.74, 0.55, 16, 0.12],
-        [0.44, 0.22, 11, 0.09],
-        [0.68, 0.72, 12, 0.1]
+        [0.32, 0.36, 22, 0.24],
+        [0.62, 0.28, 18, 0.2],
+        [0.54, 0.58, 28, 0.26],
+        [0.25, 0.64, 15, 0.19],
+        [0.74, 0.55, 16, 0.21],
+        [0.44, 0.22, 11, 0.16],
+        [0.68, 0.72, 12, 0.18]
       ];
       for (const [cx, cy, r, a] of craters) {
         ctx.beginPath();

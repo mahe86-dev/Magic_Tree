@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
 import { createRng } from '../utils/rng';
+import { SKY_COLOR_GLSL } from './SkySystem';
 import type { SnowUniform } from './snowShader';
 import { getGridPoint, GRID_SIZE } from './TerrainMap';
 import { WATER_LEVEL, type WaterMap } from './WaterMap';
@@ -79,11 +80,7 @@ const VERTEX_SHADER = /* glsl */ `
 `;
 
 const FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uZenith;
-  uniform vec3 uMid;
-  uniform vec3 uHorizon;
-  uniform vec3 uHaloColor;
-  uniform vec3 uCelestialDir;
+  ${SKY_COLOR_GLSL}
   uniform sampler2D uWaves;
   uniform float uTime;
   uniform float uWindStrength;
@@ -103,13 +100,10 @@ const FRAGMENT_SHADER = /* glsl */ `
     return texture2D(uWaves, p).xyz * 2.0 - 1.0;
   }
 
-  // Derselbe Farbverlauf wie am Himmel (siehe SkySystem), samt Schein um Sonne oder Mond
+  // Der Himmel und darin das Glitzern von Sonne oder Mond, solange ihr Licht nicht verdeckt ist
   vec3 getSky(vec3 dir, float shine) {
-    vec3 color = mix(uHorizon, uMid, smoothstep(0.0, 0.28, dir.y));
-    color = mix(color, uZenith, smoothstep(0.24, 0.85, dir.y));
-    float toward = max(dot(dir, uCelestialDir), 0.0);
-    color += uHaloColor * pow(toward, 10.0) * 0.3;
-    return color + uHaloColor * shine * (pow(toward, 90.0) * 0.5 + pow(toward, 900.0) * 9.0);
+    float glint = pow(max(dot(dir, uCelestialDir), 0.0), 900.0) * 7.0;
+    return getSkyColor(dir, shine) + uHaloColor * shine * glint;
   }
 
   float hash(vec2 p) {
