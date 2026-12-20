@@ -53,17 +53,18 @@ import {
   CloudSystem,
   createDefaultClouds
 } from './environment/CloudSystem';
-import { GroundClearing } from './environment/GroundClearing';
+import { GroundClearing, isWaterTool, type GroundTool } from './environment/GroundClearing';
 import { MIST_SPHERE_RADIUS, MistSystem } from './environment/MistSystem';
 import { RAINBOW_SPHERE_RADIUS, RainbowSystem } from './environment/RainbowSystem';
 import { SkySystem } from './environment/SkySystem';
 import { ShedLeaves } from './environment/ShedLeaves';
 import type { SnowUniform } from './environment/snowShader';
 import { StormCloudSystem } from './environment/StormCloudSystem';
-import { findGroundContacts, type TerrainTool } from './environment/TerrainMap';
+import { findGroundContacts } from './environment/TerrainMap';
+import { WaterSurface } from './environment/WaterSurface';
 import { WeatherSystem } from './environment/WeatherSystem';
 import { getShortGrassSpots } from './objects/grassClearance';
-import { getStandHeight, GroundFollower } from './objects/groundFollow';
+import { getPlaceHeight, GroundFollower, settleAshore } from './objects/groundFollow';
 import { readScale } from './objects/objectPose';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
@@ -110,13 +111,18 @@ const AREA_LABELS: Record<EditTab, string> = {
   terrain: 'Gelände',
   sky: 'Himmel'
 };
-const TERRAIN_STEP_LABELS: Record<TerrainTool, string> = {
+const TERRAIN_STEP_LABELS: Record<GroundTool, string> = {
   raise: 'Boden angehoben',
   lower: 'Boden abgesenkt',
-  smooth: 'Boden geglättet'
+  smooth: 'Boden geglättet',
+  lake: 'See angelegt',
+  river: 'Fluss angelegt',
+  drain: 'Wasser entfernt'
 };
 /** Pinselradius in Metern */
 const TERRAIN_BRUSH_RADII: Record<TerrainBrushSize, number> = { small: 1.4, medium: 2.6, large: 4.4 };
+/** Halbe Breite eines Flusses in Metern */
+const RIVER_RADII: Record<TerrainBrushSize, number> = { small: 0.75, medium: 1.2, large: 1.9 };
 const MOOD_LABELS: Record<SkyMood, string> = {
   moonlit: '🌙 Mondnacht',
   dawn: '🌤️ Morgenlicht',
@@ -164,11 +170,16 @@ function bootstrap(): void {
   const rainbowSystem = new RainbowSystem(sceneManager.scene);
   const auroraSystem = new AuroraSystem(sceneManager.scene);
   const groundClearing = new GroundClearing(sceneManager.scene, wind, snowUniform);
-  const weatherSystem = new WeatherSystem(sceneManager.scene, (x, z) =>
-    groundClearing.getHeightAt(x, z)
-  );
-  const shedLeaves = new ShedLeaves(sceneManager.scene, (x, z) => groundClearing.getHeightAt(x, z));
-  sceneManager.setGroundHeightProvider((x, z) => groundClearing.getHeightAt(x, z));
+  const waterSurface = new WaterSurface(sceneManager.scene, groundClearing.water, {
+    wind,
+    snow: snowUniform,
+    sky: skySystem.skyUniforms
+  });
+  // Regen, Laub und Kamera bleiben über dem Wasser
+  const getSurfaceHeight = (x: number, z: number): number => groundClearing.getSurfaceHeightAt(x, z);
+  const weatherSystem = new WeatherSystem(sceneManager.scene, getSurfaceHeight);
+  const shedLeaves = new ShedLeaves(sceneManager.scene, getSurfaceHeight, groundClearing.water);
+  sceneManager.setGroundHeightProvider(getSurfaceHeight);
 
   let currentTree: GeneratedTree | null = null;
   // Skizze im Zeichen-Editor; weicht vom Baum ab, bis „Baum erzeugen“ getippt wird
@@ -205,6 +216,7 @@ function bootstrap(): void {
     windStrength: state.windStrength,
     objects: objectManager.serialize(),
     ...(groundClearing.terrain.isFlat ? {} : { terrain: groundClearing.terrain.encode() }),
+    ...(groundClearing.water.isUnpainted ? {} : { water: groundClearing.water.encode() }),
     stonesManaged: true
   });
 
@@ -281,14 +293,15 @@ function bootstrap(): void {
     draftSketch: currentSketch,
     sky: copySky(state.sky),
     objects: objectManager.serialize(),
-    terrain: groundClearing.terrain.encode()
+    terrain: groundClearing.terrain.encode(),
+    water: groundClearing.water.encode()
   });
 
   const syncHud = (): void => {
     state.treeName = library.activeName;
     state.canUndo = history.canUndo;
     state.canRedo = history.canRedo;
-    state.hasTerrain = !groundClearing.terrain.isFlat;
+    state.hasTerrain = !groundClearing.terrain.isFlat || !groundClearing.water.isUnpainted;
     objectEditor.refresh();
     state.emit();
   };
@@ -322,7 +335,7 @@ function bootstrap(): void {
         changed.stormClouds
       );
     }
-    if (changed.terrain) groundClearing.loadTerrain(target.terrain);
+    if (changed.terrain) groundClearing.loadGround(target.terrain, target.water);
     if (changed.tree) {
       state.species = target.species;
       state.foliageStyle = target.foliageStyle;
@@ -404,6 +417,7 @@ function bootstrap(): void {
   const applyWeatherAndSeason = (): void => {
     const { weather, season } = state.sky;
     weatherSystem.setWeather(weather);
+    waterSurface.setRaining(weather === 'rain');
     groundClearing.setSeason(season);
     groundClearing.setSnowTarget(weather === 'snow' || season === 'winter');
     currentTree?.setSeason(season, true);
@@ -413,7 +427,7 @@ function bootstrap(): void {
 
   /** Merkt sich den jetzigen Boden, um die Objekte danach auf den geänderten zu setzen */
   const createGroundFollower = (): GroundFollower =>
-    new GroundFollower(objectManager, groundClearing, groundClearing.snapshotHeights());
+    new GroundFollower(objectManager, groundClearing, groundClearing.snapshotShape());
 
   const rebuildTree = (
     species: TreeSpeciesId,
@@ -477,7 +491,7 @@ function bootstrap(): void {
   /** Frische Lichtung mit dem Beispielbaum der Art; die Steine gehören als Grundbild immer dazu. */
   const growNewScene = (species: TreeSpeciesId, sky: SkyStateData): void => {
     objectManager.clear();
-    groundClearing.loadTerrain('');
+    groundClearing.loadGround('', '');
     spawnDefaultClearingStones();
     state.species = species;
     state.sky = sky;
@@ -491,6 +505,7 @@ function bootstrap(): void {
   /** Überspringt den Rest laufender Übergänge von Jahreszeit und Schnee */
   const settleSeason = (): void => {
     groundClearing.settle();
+    waterSurface.update(Infinity);
     currentTree?.update(Infinity);
     currentTree?.updateSnowVisibility?.(snowUniform.value);
     shedLeaves.settle(snowUniform.value);
@@ -707,14 +722,8 @@ function bootstrap(): void {
           (x, z) => groundClearing.getHeightAt(x, z)
         );
         if (payload.stoneShape) {
-          const { position, radiusX, radiusZ } = payload.stoneShape;
-          const standHeight = getStandHeight(
-            (x, z) => groundClearing.getHeightAt(x, z),
-            position.x,
-            position.z,
-            (radiusX + radiusZ) / 2
-          );
-          position.y = standHeight - 0.04;
+          const { position, ...size } = payload.stoneShape;
+          position.y = getPlaceHeight(groundClearing, plugin.id, size, position.x, position.z) - 0.04;
         }
       } else if (plugin.placementMode === 'branch-perch' || plugin.placementMode === 'tree-roam') {
         const tap = stroke[Math.floor(stroke.length / 2)];
@@ -735,11 +744,12 @@ function bootstrap(): void {
           sceneManager.getEditAngleRad()
         );
         const { center } = payload.volumeZone;
-        center.y = Math.max(center.y, groundClearing.getHeightAt(center.x, center.z) + 0.9);
+        center.y = Math.max(center.y, getSurfaceHeight(center.x, center.z) + 0.9);
       }
 
       const created = objectManager.spawnFromPlacement(plugin.id, payload);
       if (created) {
+        settleAshore(objectManager, groundClearing, created);
         updateObjectMeta();
         commitStep('objects', `${plugin.label} hinzugefügt`, `${plugin.label} entfernt`);
         hud.showToast(`${plugin.icon} ${plugin.label} hinzugefügt`);
@@ -935,12 +945,13 @@ function bootstrap(): void {
     getSize: () => editOverlay.getSize(),
     getBrush: () => ({
       tool: state.terrainTool,
-      radius: TERRAIN_BRUSH_RADII[state.terrainBrushSize]
+      radius: (state.terrainTool === 'river' ? RIVER_RADII : TERRAIN_BRUSH_RADII)[state.terrainBrushSize]
     }),
     onSculpt: (region) => shedLeaves.followGround(region),
     onCommit(tool) {
       updateObjectMeta();
-      commitStep('terrain', TERRAIN_STEP_LABELS[tool], 'Boden wieder wie vorher');
+      const undone = isWaterTool(tool) ? 'Gewässer wieder wie vorher' : 'Boden wieder wie vorher';
+      commitStep('terrain', TERRAIN_STEP_LABELS[tool], undone);
     },
     onMessage: (text) => hud.showToast(text)
   });
@@ -951,7 +962,7 @@ function bootstrap(): void {
     getSize: () => editOverlay.getSize(),
     getTree: () => currentTree,
     groundMesh: groundClearing.groundMesh,
-    getGroundHeight: (x, z) => groundClearing.getHeightAt(x, z),
+    ground: groundClearing,
     onCommit(done, undone) {
       updateObjectMeta();
       commitStep('objects', done, undone);
@@ -1133,10 +1144,10 @@ function bootstrap(): void {
     onResetTerrain() {
       terrainEditor.finish();
       const follower = createGroundFollower();
-      groundClearing.loadTerrain('');
+      groundClearing.loadGround('', '');
       follower.apply();
       updateObjectMeta();
-      const recorded = commitStep('terrain', 'Boden zurückgesetzt', 'Hügel und Mulden wieder da');
+      const recorded = commitStep('terrain', 'Boden zurückgesetzt', 'Gelände und Gewässer wieder da');
       showRemovedToast('Boden zurückgesetzt', recorded);
     },
 
@@ -1346,7 +1357,7 @@ function bootstrap(): void {
 
     // Alte Objekte zuerst entfernen, damit sie nicht noch an den neuen Baum angepasst werden
     objectManager.clear();
-    groundClearing.loadTerrain(saved.terrain ?? '');
+    groundClearing.loadGround(saved.terrain ?? '', saved.water ?? '');
     const savedTreeSketch = saved.sketch ?? createPresetSketch(state.species);
     rebuildTree(state.species, savedTreeSketch, state.treeSeed);
     // Nach dem Baum, sonst bekäme der alte noch das Laub der neuen Jahreszeit
@@ -1432,6 +1443,7 @@ function bootstrap(): void {
     auroraSystem.update(wind.elapsed);
     weatherSystem.update(dt, wind.elapsed, wind);
     groundClearing.update(dt);
+    waterSurface.update(dt);
     currentTree?.updateSnowVisibility?.(snowUniform.value);
     currentTree?.update(dt);
     shedLeaves.update(dt, wind, snowUniform.value);

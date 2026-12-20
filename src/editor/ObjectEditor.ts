@@ -10,8 +10,9 @@ import {
   type ObjectPose,
   type SurfaceSnap
 } from '../objects/objectPose';
-import { getStandHeight, getStandRadius } from '../objects/groundFollow';
+import { getPlaceHeight, getStandRadius, scatterAshore, type ObjectGround } from '../objects/groundFollow';
 import type { SceneObjectManager } from '../objects/ObjectRegistry';
+import { getSurfaceHeight } from '../environment/GroundClearing';
 import { findPlantsOnStone } from '../objects/stonePlants';
 import type { SurfaceSpot } from '../objects/treeAttachment';
 import type { PlacedObjectInstance, SceneObjectPlugin } from '../objects/types';
@@ -24,7 +25,7 @@ export interface ObjectEditorHost {
   getSize: () => { width: number; height: number };
   getTree: () => { barkMesh: THREE.Object3D; skeleton: TreeSkeleton } | null;
   groundMesh: THREE.Object3D;
-  getGroundHeight: (x: number, z: number) => number;
+  ground: ObjectGround;
   /** Die Szene hat sich geändert: Schritt merken & speichern */
   onCommit: (done: string, undone: string) => void;
   onSelectionChange: () => void;
@@ -463,7 +464,7 @@ export class ObjectEditor {
       );
       const center = this.castRay(pt).ray.intersectPlane(plane, new THREE.Vector3());
       if (!center) return null;
-      const lowest = this.host.getGroundHeight(center.x, center.z) + 0.6;
+      const lowest = getSurfaceHeight(this.host.ground, center.x, center.z) + 0.6;
       center.y = THREE.MathUtils.clamp(center.y, lowest, 14);
       return { ...from, center };
     }
@@ -485,6 +486,11 @@ export class ObjectEditor {
     old: THREE.Vector3
   ): THREE.Vector3 {
     const center = new THREE.Vector3(point.x, 0, point.z).clampLength(0, MAX_GROUND_DISTANCE);
+    // Im Wasser liegen nur Steine, alles andere rutscht am Ufer entlang
+    if (this.host.objects.registry.get(inst.pluginId)?.category !== 'stones') {
+      const margin = getStandRadius(inst.pluginId, inst.data) + 0.25;
+      Object.assign(center, this.host.ground.findShore(center.x, center.z, margin));
+    }
     this.keepOutOfTrunk(center);
     // Steine stecken etwas im Boden, Pilze stehen knapp darüber: Dieser Versatz bleibt erhalten
     const lift = THREE.MathUtils.clamp(old.y - this.getStandHeight(inst, old), -0.1, 0.1);
@@ -493,11 +499,11 @@ export class ObjectEditor {
   }
 
   private getStandHeight({ pluginId, data }: PlacedObjectInstance, { x, z }: THREE.Vector3): number {
-    return getStandHeight(this.host.getGroundHeight, x, z, getStandRadius(pluginId, data));
+    return getPlaceHeight(this.host.ground, pluginId, data, x, z);
   }
 
   private keepOutOfTrunk(point: THREE.Vector3): void {
-    const footHeight = this.host.getGroundHeight(point.x, point.z) + 0.4;
+    const footHeight = this.host.ground.getHeightAt(point.x, point.z) + 0.4;
     const margin = Math.min(0.35, this.bounds.radius * 0.5);
     for (const seg of this.host.getTree()?.skeleton.segments ?? []) {
       if (!seg.isTrunk || seg.end.y <= seg.start.y || seg.start.y > footHeight) continue;
@@ -523,7 +529,8 @@ export class ObjectEditor {
     if (plugin.category !== 'mushrooms') {
       return (point, normal) => {
         this.keepOutOfTrunk(point);
-        point.y = this.host.getGroundHeight(point.x, point.z) + 0.02;
+        Object.assign(point, scatterAshore(this.host.ground, point));
+        point.y = this.host.ground.getHeightAt(point.x, point.z) + 0.02;
         return { point, normal };
       };
     }
@@ -547,10 +554,17 @@ export class ObjectEditor {
       raycaster.far = 1.8;
       const hit = raycaster.intersectObjects(surfaces, true)[0];
       if (!hit?.face) return { point, normal };
-      return {
+      const spot = {
         point: hit.point.clone(),
         normal: hit.face.normal.clone().transformDirection(hit.object.matrixWorld)
       };
+      const { ground } = this.host;
+      if (hit.object === this.host.groundMesh && ground.isWater(spot.point.x, spot.point.z)) {
+        Object.assign(spot.point, scatterAshore(ground, spot.point));
+        spot.point.y = ground.getHeightAt(spot.point.x, spot.point.z);
+        ground.getNormalAt(spot.point.x, spot.point.z, spot.normal);
+      }
+      return spot;
     };
   }
 
@@ -566,7 +580,7 @@ export class ObjectEditor {
       free.sort((a, b) => distance(a) - distance(b));
       return free[0] ? { ...from, center: free[0].position.clone() } : null;
     }
-    const height = from.center.y - this.host.getGroundHeight(from.center.x, from.center.z);
+    const height = from.center.y - this.host.ground.getHeightAt(from.center.x, from.center.z);
     const isOnTree = plugin.category === 'mushrooms' && height > ON_TREE_HEIGHT;
     if (plugin.movement === 'bark' || isOnTree) {
       const size = this.host.getSize();

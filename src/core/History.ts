@@ -17,6 +17,8 @@ export interface SceneSnapshot {
   objects: SerializedPlacedObject[];
   /** Geformter Boden (siehe `TerrainMap.encode`) */
   terrain: string;
+  /** Seen und Flüsse (siehe `WaterMap.encode`) */
+  water: string;
 }
 
 /** Beschreibt einen Schritt so, wie er nach „Wiederholen“ bzw. „Rückgängig“ gemeldet wird. */
@@ -102,6 +104,7 @@ export function copySky(sky: SkyStateData): SkyStateData {
 export interface SceneDiff {
   tree: boolean;
   objects: boolean;
+  /** Form des Bodens oder Gewässer */
   terrain: boolean;
   sky: boolean;
   clouds: boolean;
@@ -120,7 +123,7 @@ export function diffScenes(from: SceneSnapshot, to: SceneSnapshot): SceneDiff {
       from.treeSeed !== to.treeSeed ||
       !isSame(from.treeSketch, to.treeSketch),
     objects: !isSame(from.objects, to.objects),
-    terrain: from.terrain !== to.terrain,
+    terrain: from.terrain !== to.terrain || from.water !== to.water,
     sky: !isSame(from.sky, to.sky),
     clouds: !isSame(from.sky.clouds, to.sky.clouds),
     stormClouds: !isSame(from.sky.stormClouds, to.sky.stormClouds),

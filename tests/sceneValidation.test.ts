@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseSerializedScene } from '../src/core/sceneValidation';
 import { createDefaultClouds } from '../src/environment/CloudSystem';
 import { TerrainMap } from '../src/environment/TerrainMap';
+import { STILL_WATER, WaterMap } from '../src/environment/WaterMap';
 import { createPresetSketch } from '../src/tree/species';
 import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
 
@@ -91,6 +92,16 @@ describe('Prüfung gespeicherter Szenen', () => {
       const scene = parseSerializedScene({ ...validScene(), terrain: broken })!;
       expect('terrain' in scene).toBe(false);
       expect(scene.species).toBe('willow');
+    }
+  });
+
+  it('übernimmt Gewässer und verwirft unlesbare', () => {
+    const map = new WaterMap();
+    map.writeMarks([[4000, STILL_WATER]]);
+    const water = map.encode();
+    expect(parseSerializedScene({ ...validScene(), water })!.water).toBe(water);
+    for (const broken of [undefined, null, 7, '', 'abc', '%%%', water.slice(8)]) {
+      expect('water' in parseSerializedScene({ ...validScene(), water: broken })!).toBe(false);
     }
   });
 

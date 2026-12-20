@@ -13,6 +13,7 @@ Eine rein code-basierte 3D-Web-App (Vite + TypeScript + Three.js) ohne externe T
   - **Magie:** Leuchtende Glühwürmchen-Schwärme
 - **Objekte bearbeiten:** Mit „✋ Bewegen“ platzierte Objekte antippen, ziehen, drehen, vergrößern/verkleinern, verdoppeln und löschen — per Leiste oder mit zwei Fingern.
 - **Gelände formen:** Im Edit Mode unter *Gelände* den Boden mit Finger oder Maus anheben, absenken und glätten (Pinsel in drei Größen, bis 2,5 m hoch oder tief). Der Platz um den Baum ist gesperrt; Gras, Blumen, Pilze, Steine und Tiere gehen mit dem Boden mit. Höhenlinien zeigen Hügel und Mulden beim Formen an.
+- **Seen und Flüsse:** Ebenfalls unter *Gelände*: einen See als Fläche oder nur als Umriss malen, einen Fluss als Linie in Fließrichtung ziehen. Das Bett gräbt sich von selbst ein, Wasser läuft in angrenzende Mulden, und wer den Grund anhebt, bekommt eine Insel. Tiere und Pflanzen rücken ans Ufer, Steine bleiben als Trittsteine liegen. Das Wasser spiegelt Himmel, Sonne und Mond, zeigt Regenringe und friert im Winter zu.
 - **Rückgängig & Wiederholen:** Ein gemeinsamer Verlauf (50 Schritte) für Baum, Baukasten, Gelände und Himmel.
 - **Vier Jahreszeiten:** Frühling (Blüten & rieselnde Blütenblätter), Sommer, Herbst (buntes, fallendes Laub) und Winter (kahle Zweige & Schnee) — mit eigenen Farben je Baumart und sanftem Übergang. Zu finden unter *Himmel → Jahreszeit*.
 - **Himmel, Wetter & Effekte (5 Kategorien):** *Himmelskörper* (Sonne/Mond mit dynamischem 3D-Licht), *Tageszeit* (Mondnacht, Dämmerung, Morgenlicht, Märchen-Tag), *Wetter* (Regen & Schnee inkl. sanft verschneiter Landschaft), *Bewölkung* (Wolken, dunkle Gewitterwolken mit alle 10–20 s gegabelten Hintergrund-Blitzen + fernem Donner & Nebelschwaden) sowie *Effekte* (Regenbögen & tanzende Nordlichter in 4 wählbaren Farbgebungen).
@@ -35,7 +36,7 @@ npm run build
 ## Baukasten erweitern
 Alle Baukasten-Elemente nutzen das Plugin-Interface `SceneObjectPlugin` in `src/objects/types.ts`.
 Für ein neues Objekt einfach eine neue Datei unter `src/objects/plugins/` anlegen und in `src/objects/plugins/index.ts` registrieren – es erscheint automatisch in der passenden Kategorie im UI.
-Was auf dem Boden steht, folgt geformtem Gelände automatisch (`src/objects/groundFollow.ts`).
+Was auf dem Boden steht, folgt geformtem Gelände automatisch und weicht dem Wasser aus (`src/objects/groundFollow.ts`).
 `movement` und `canTurn` legen fest, wohin sich das Objekt ziehen und ob es sich drehen lässt. Größe und Drehung stehen in den gespeicherten Daten (siehe `src/objects/objectPose.ts`).
 
 ## Leistung messen

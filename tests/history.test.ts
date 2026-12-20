@@ -29,6 +29,7 @@ const scene = (treeSeed: number, patch: Partial<SceneSnapshot> = {}): SceneSnaps
   sky: copySky(new AppState().sky),
   objects: [],
   terrain: '',
+  water: '',
   ...patch
 });
 
@@ -114,6 +115,8 @@ describe('Verlauf', () => {
     expect(changed({ sky: { ...base.sky, mist } })).toEqual(['sky', 'mist']);
     expect(changed({ objects: [{ id: 'a', pluginId: 'owl', seed: 1, data: {} }] })).toEqual(['objects']);
     expect(changed({ terrain: 'AAAA' })).toEqual(['terrain']);
+    // Boden und Wasser hängen voneinander ab und werden zusammen neu aufgebaut
+    expect(changed({ water: 'AAAA' })).toEqual(['terrain']);
   });
 
   it('hält kopierte Himmel-Listen unabhängig von späteren Änderungen', () => {

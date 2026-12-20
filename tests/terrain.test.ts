@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { WindSystem } from '../src/core/WindSystem';
-import { projectWorldToScreen } from '../src/editor/ProjectionMapper';
-import { TerrainEditor } from '../src/editor/TerrainEditor';
 import { GroundClearing } from '../src/environment/GroundClearing';
 import {
   castRayOnGround,
@@ -13,15 +11,9 @@ import {
   type TerrainTool
 } from '../src/environment/TerrainMap';
 import { getStandHeight, GroundFollower } from '../src/objects/groundFollow';
-import { SceneObjectManager } from '../src/objects/ObjectRegistry';
-import { createDefaultObjectRegistry } from '../src/objects/plugins';
-import type { PlacedObjectInstance, PlacementPayload } from '../src/objects/types';
 import { createPresetSketch, SPECIES_LIST } from '../src/tree/species';
 import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
-
-const registry = createDefaultObjectRegistry();
-const tree = generateTreeFromSketch('oak', createPresetSketch('oak'), 1337);
-const contacts = findGroundContacts(tree.skeleton.nodes);
+import { bottomOf, contacts, createEditor, createScene, registry } from './groundScene';
 
 const hold = (map: TerrainMap, tool: TerrainTool, x: number, z: number, radius: number, seconds: number, fps = 60) => {
   for (let i = 0; i < seconds * fps; i++) map.brush(tool, x, z, radius, 1.5 / fps);
@@ -227,57 +219,15 @@ describe('Boden der Lichtung', () => {
     expect(thinned).toBeLessThan(120);
 
     const shaped = ground.terrain.encode();
-    ground.loadTerrain('');
+    ground.loadGround('', '');
     buffers(ground).forEach((list, k) => {
       expect(list.every((v, i) => Math.abs(v - before[k][i]) < 1e-5), `Puffer ${k}`).toBe(true);
     });
-    ground.loadTerrain(shaped);
+    ground.loadGround(shaped, '');
     expect(ground.terrain.encode()).toBe(shaped);
     expect(ground.getHeightAt(7, 5)).toBeGreaterThan(0.3);
   });
 });
-
-function createScene() {
-  const ground = new GroundClearing(new THREE.Scene(), new WindSystem());
-  ground.setTreeContacts(contacts);
-  for (const p of tree.skeleton.perchPoints) p.occupiedBy = null;
-  const objects = new SceneObjectManager(new THREE.Scene(), registry, {
-    getSkeleton: () => tree.skeleton,
-    wind: new WindSystem(),
-    isNight: () => false,
-    getGroundHeight: (x, z) => ground.getHeightAt(x, z)
-  });
-  const hit = (x: number, z: number) => ({
-    position: new THREE.Vector3(x, ground.getHeightAt(x, z), z),
-    normal: ground.getNormalAt(x, z)
-  });
-  const place = (id: string, x: number, z: number): PlacedObjectInstance => {
-    const payload: PlacementPayload = {
-      surfaceHits: [hit(x, z), hit(x + 0.8, z)],
-      perchPoint: tree.skeleton.perchPoints.find((p) => p.occupiedBy === null),
-      stoneShape: {
-        position: new THREE.Vector3(x, ground.getHeightAt(x, z) - 0.04, z),
-        radiusX: 0.6,
-        radiusY: 0.5,
-        radiusZ: 0.5,
-        rotY: 0.3
-      },
-      volumeZone: { center: new THREE.Vector3(x, 2, z), radiusX: 1, radiusY: 1, radiusZ: 1 }
-    };
-    return objects.spawnFromPlacement(id, payload, 42)!;
-  };
-  const sculpt = (tool: TerrainTool, x: number, z: number, radius: number, seconds: number) => {
-    const follower = new GroundFollower(objects, ground, ground.snapshotHeights());
-    for (let i = 0; i < seconds * 60; i++) ground.sculpt(tool, [{ x, z }], radius, 1.5 / 60);
-    return follower;
-  };
-  return { ground, objects, place, sculpt };
-}
-
-const bottomOf = (object: THREE.Object3D): number => {
-  object.updateWorldMatrix(true, true);
-  return new THREE.Box3().setFromObject(object).min.y;
-};
 
 describe('Objekte auf dem geformten Boden', () => {
   const onGround = registry.getAll().filter((p) => p.movement === 'ground');
@@ -301,8 +251,8 @@ describe('Objekte auf dem geformten Boden', () => {
     const points = (moved.data.spots ?? [moved.data]) as Array<{ x: number; y: number; z: number }>;
     for (const p of points) expect(Math.abs(p.y - ground.getHeightAt(p.x, p.z)), id).toBeLessThan(0.2);
 
-    const reset = new GroundFollower(objects, ground, ground.snapshotHeights());
-    ground.loadTerrain('');
+    const reset = new GroundFollower(objects, ground, ground.snapshotShape());
+    ground.loadGround('', '');
     reset.apply();
     objects.serialize().forEach((item, i) => {
       const list = (data: Record<string, unknown>) => (data.spots ?? [data]) as Array<{ y: number }>;
@@ -372,31 +322,6 @@ describe('Objekte auf dem geformten Boden', () => {
 });
 
 describe('Gelände formen mit Finger und Maus', () => {
-  const size = { width: 800, height: 800 };
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 200);
-  camera.position.set(0, 19, 20);
-  camera.lookAt(0, 0, 1.6);
-  camera.updateMatrixWorld(true);
-
-  const createEditor = (tool: TerrainTool = 'raise') => {
-    const { ground, objects, place } = createScene();
-    const commits: TerrainTool[] = [];
-    const messages: string[] = [];
-    const editor = new TerrainEditor({
-      ground,
-      objects,
-      getCamera: () => camera,
-      getSize: () => size,
-      getBrush: () => ({ tool, radius: 2 }),
-      onSculpt: () => {},
-      onCommit: (t) => commits.push(t),
-      onMessage: (text) => messages.push(text)
-    });
-    const onScreen = (x: number, z: number) =>
-      projectWorldToScreen(new THREE.Vector3(x, ground.getHeightAt(x, z), z), camera, size.width, size.height);
-    return { ground, objects, place, editor, commits, messages, onScreen };
-  };
-
   it('hebt den Boden genau dort, wo der Finger liegt, auch wenn der Hügel ihm entgegenwächst', () => {
     const { ground, editor, commits, onScreen } = createEditor();
     editor.handlePointer('down', onScreen(6, 8));
@@ -412,7 +337,7 @@ describe('Gelände formen mit Finger und Maus', () => {
     // Auch ohne Zeigerbewegung, etwa nach Rückgängig, werden die Höhenlinien neu gezeichnet
     const key = editor.getGuideKey();
     expect(editor.getGuide().contours.length).toBeGreaterThan(0);
-    ground.loadTerrain('');
+    ground.loadGround('', '');
     expect(editor.getGuideKey()).not.toBe(key);
     expect(editor.getGuide().contours).toEqual([]);
     editor.finish();
@@ -433,7 +358,7 @@ describe('Gelände formen mit Finger und Maus', () => {
     const { ground, editor, commits, messages, onScreen } = createEditor();
     editor.handlePointer('move', onScreen(1, 2));
     const key = editor.getGuideKey();
-    ground.loadTerrain(ground.terrain.encode());
+    ground.loadGround(ground.terrain.encode(), '');
     expect(editor.getGuideKey()).toBe(key);
     expect(editor.getGuide().brush!.isLocked).toBe(true);
     editor.handlePointer('down', onScreen(1, 2));

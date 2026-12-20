@@ -12,7 +12,7 @@ import type {
   WeatherType
 } from '../core/AppState';
 import { AURORA_PALETTE_LIST } from '../environment/AuroraSystem';
-import type { TerrainTool } from '../environment/TerrainMap';
+import type { GroundTool } from '../environment/GroundClearing';
 import type { ObjectRegistry } from '../objects/ObjectRegistry';
 import { SPECIES_CONFIGS, SPECIES_LIST } from '../tree/species';
 import type { FoliageStyle, Season, TreeSpeciesId } from '../tree/types';
@@ -34,7 +34,7 @@ export interface HudActions {
   onSelectObjectTool: (toolId: string) => void;
   onSetEditAngle: (angleDeg: number) => void;
   onClearObjectsInActiveCategory: () => void;
-  onSelectTerrainTool: (tool: TerrainTool) => void;
+  onSelectTerrainTool: (tool: GroundTool) => void;
   onSelectTerrainBrushSize: (size: TerrainBrushSize) => void;
   onResetTerrain: () => void;
   onSelectSkyCategory: (category: SkyCategory) => void;
@@ -85,10 +85,13 @@ const EDIT_TABS: Array<{ id: EditTab; icon: string; label: string }> = [
   { id: 'sky', icon: '🌙', label: 'Himmel' }
 ];
 
-const TERRAIN_TOOL_OPTIONS: Array<{ id: TerrainTool; label: string; title: string }> = [
+const TERRAIN_TOOL_OPTIONS: Array<{ id: GroundTool; label: string; title: string }> = [
   { id: 'raise', label: '⬆️ Anheben', title: 'Hügel wachsen lassen' },
   { id: 'lower', label: '⬇️ Absenken', title: 'Mulden und Gräben formen' },
-  { id: 'smooth', label: '🌊 Glätten', title: 'Kanten und Buckel weich auslaufen lassen' }
+  { id: 'smooth', label: '〰️ Glätten', title: 'Kanten und Buckel weich auslaufen lassen' },
+  { id: 'lake', label: '💧 See', title: 'Einen See oder Teich malen' },
+  { id: 'river', label: '🌊 Fluss', title: 'Einen Fluss ziehen; er fließt in die Richtung, in die du malst' },
+  { id: 'drain', label: '🧽 Wasser weg', title: 'Seen und Flüsse wieder zuschütten' }
 ];
 
 const TERRAIN_BRUSH_OPTIONS: Array<{ id: TerrainBrushSize; label: string }> = [
@@ -829,7 +832,7 @@ export class HudController {
       '🧹 Zurücksetzen',
       'danger',
       () => this.actions.onResetTerrain(),
-      'Alle Hügel und Mulden entfernen'
+      'Alle Hügel, Mulden und Gewässer entfernen'
     );
     resetBtn.disabled = !state.hasTerrain;
     toolsRow.appendChild(resetBtn);
@@ -1054,12 +1057,15 @@ export class HudController {
       const press = window.matchMedia('(pointer: coarse)').matches
         ? 'Finger auf die Wiese halten oder ziehen'
         : 'Maustaste auf der Wiese gedrückt halten oder ziehen';
-      const effect: Record<TerrainTool, string> = {
-        raise: 'Der Boden wächst',
-        lower: 'Der Boden sinkt',
-        smooth: 'Kanten werden weich'
+      const hints: Record<GroundTool, string> = {
+        raise: `${press}: Der Boden wächst. Der Platz am Baum ist gesperrt.`,
+        lower: `${press}: Der Boden sinkt. Der Platz am Baum ist gesperrt.`,
+        smooth: `${press}: Kanten werden weich. Der Platz am Baum ist gesperrt.`,
+        lake: '💧 Male die Fläche oder nur den Umriss deines Sees auf die Wiese.',
+        river: '🌊 Zieh eine Linie über die Wiese: In diese Richtung fließt das Wasser.',
+        drain: '🧽 Wisch über einen See oder Fluss: Dort wird wieder Wiese daraus.'
       };
-      return `${press}: ${effect[state.terrainTool]}. Der Platz am Baum ist gesperrt.`;
+      return hints[state.terrainTool];
     }
     if (state.skyCategory === 'season') {
       return 'Wähle die Jahreszeit — Laub, Boden und Schnee verwandeln sich passend zu deiner Baumart.';

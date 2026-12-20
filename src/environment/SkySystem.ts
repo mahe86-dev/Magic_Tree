@@ -342,6 +342,12 @@ export class SkySystem {
     return palette.bloomStrength;
   }
 
+  /** Farben des Himmels, damit er sich im Wasser spiegeln kann; sie folgen jeder Änderung von selbst */
+  public get skyUniforms(): Record<string, THREE.IUniform> {
+    const { uZenith, uMid, uHorizon, uHaloColor, uCelestialDir } = this.skyMaterial.uniforms;
+    return { uZenith, uMid, uHorizon, uHaloColor, uCelestialDir };
+  }
+
   public getCloudPalette(): { tint: THREE.Color; shadow: THREE.Color; celestialDir: THREE.Vector3 } {
     const palette = MOOD_PALETTES[this.mood];
     return {

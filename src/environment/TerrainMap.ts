@@ -10,7 +10,8 @@ export const TERRAIN_RADIUS = 22.5;
 /** Das Höhenraster: 97 × 97 Punkte im Abstand von einem halben Meter */
 export const TERRAIN_CELL = 0.5;
 export const TERRAIN_HALF = 24;
-const SIZE = (TERRAIN_HALF * 2) / TERRAIN_CELL + 1;
+export const GRID_SIZE = (TERRAIN_HALF * 2) / TERRAIN_CELL + 1;
+const SIZE = GRID_SIZE;
 
 /** Höchster Unterschied zwischen Nachbarpunkten: Steiler als etwa 50° hält keine Erde */
 const MAX_STEP = 0.6;
@@ -66,6 +67,34 @@ export function findGroundContacts(
 
 const toIndex = (v: number): number => (v + TERRAIN_HALF) / TERRAIN_CELL;
 const toWorld = (i: number): number => i * TERRAIN_CELL - TERRAIN_HALF;
+
+/** Platz eines Rasterpunkts auf der Lichtung */
+export const getGridPoint = (index: number): { x: number; z: number } => ({
+  x: toWorld(index % SIZE),
+  z: toWorld(Math.floor(index / SIZE))
+});
+
+/** Der nächste Rasterpunkt zu einer Stelle innerhalb des Rasters */
+export const getGridIndex = (x: number, z: number): number =>
+  Math.round(toIndex(z)) * SIZE + Math.round(toIndex(x));
+
+/** Liefert alle Rasterpunkte in einem Ausschnitt; der äußerste Rand gehört nie dazu */
+export function getGridIndices(region: TerrainRegion): number[] {
+  const first = (v: number): number => Math.max(1, Math.ceil(toIndex(v)));
+  const last = (v: number): number => Math.min(SIZE - 2, Math.floor(toIndex(v)));
+  const indices: number[] = [];
+  for (let iz = first(region.minZ); iz <= last(region.maxZ); iz++) {
+    for (let ix = first(region.minX); ix <= last(region.maxX); ix++) indices.push(iz * SIZE + ix);
+  }
+  return indices;
+}
+
+export const growRegion = (r: TerrainRegion, by: number): TerrainRegion => ({
+  minX: r.minX - by,
+  maxX: r.maxX + by,
+  minZ: r.minZ - by,
+  maxZ: r.maxZ + by
+});
 
 /** Der kleinste Ausschnitt, der beide enthält */
 export function mergeRegions(a: TerrainRegion | null, b: TerrainRegion): TerrainRegion {
@@ -132,6 +161,30 @@ export class TerrainMap {
     return sampleGrid((i) => this.heights[i] * this.mask[i], x, z);
   }
 
+  /** Höhenunterschied zur natürlichen Lichtung an einem Rasterpunkt */
+  public getOffset(index: number): number {
+    return this.heights[index] * this.mask[index];
+  }
+
+  /** Wie stark sich der Boden an einem Rasterpunkt formen lässt (0–1) */
+  public getMask(index: number): number {
+    return this.mask[index];
+  }
+
+  /** Die Höhen selbst, auch dort, wo der Baum sie gerade ausblendet */
+  public copyHeights(): Float32Array {
+    return this.heights.slice();
+  }
+
+  /** Trägt fertig berechnete Höhen ein, etwa für das Bett eines Sees */
+  public write(changes: ReadonlyArray<[index: number, height: number]>): void {
+    for (const [i, height] of changes) {
+      this.heights[i] = THREE.MathUtils.clamp(height, -MAX_TERRAIN_OFFSET, MAX_TERRAIN_OFFSET);
+    }
+    this.encoded = null;
+    this.markChanged();
+  }
+
   /** Hält den jetzigen Stand fest, um Objekte später von dort aus nachzuführen */
   public snapshot(): HeightAt {
     const copy = this.heights.map((h, i) => h * this.mask[i]);
@@ -142,6 +195,14 @@ export class TerrainMap {
   public getLock(x: number, z: number): 'tree' | 'rim' | null {
     if (Math.hypot(x, z) >= TERRAIN_RADIUS) return 'rim';
     return this.computeMask(x, z) === 0 ? 'tree' : null;
+  }
+
+  /** Abstand zum gesperrten Platz am Baum, innerhalb davon negativ */
+  public getDistanceToTree(x: number, z: number): number {
+    return (
+      Math.min(Infinity, ...this.contacts.map((c) => Math.hypot(x - c.x, z - c.z) - c.radius)) -
+      PROTECTED_MARGIN
+    );
   }
 
   /** Höhenlinien aller Hügel und Mulden, als lose Streckenstücke */
@@ -185,8 +246,8 @@ export class TerrainMap {
     return contours;
   }
 
-  /** Umriss des gesperrten Bereichs um den Baum */
-  public getProtectedOutline(steps: number): Array<{ x: number; z: number }> {
+  /** Umriss des gesperrten Bereichs um den Baum, auf Wunsch mit zusätzlichem Abstand */
+  public getProtectedOutline(steps: number, distance = 0): Array<{ x: number; z: number }> {
     const [trunk] = this.contacts;
     if (!trunk) return [];
     return Array.from({ length: steps }, (_, i) => {
@@ -198,7 +259,7 @@ export class TerrainMap {
         // Wo der Strahl vom Stamm nach außen diesen Kreis wieder verlässt
         const along = (c.x - trunk.x) * dx + (c.z - trunk.z) * dz;
         const asideSq = (c.x - trunk.x) ** 2 + (c.z - trunk.z) ** 2 - along ** 2;
-        const halfSq = (c.radius + PROTECTED_MARGIN) ** 2 - asideSq;
+        const halfSq = (c.radius + PROTECTED_MARGIN + distance) ** 2 - asideSq;
         if (halfSq >= 0) reach = Math.max(reach, along + Math.sqrt(halfSq));
       }
       return { x: trunk.x + dx * reach, z: trunk.z + dz * reach };
@@ -239,9 +300,7 @@ export class TerrainMap {
     }
     if (changes.length === 0) return null;
     // Erst jetzt eintragen: Alle Punkte sollen sich auf denselben Stand ihrer Nachbarn beziehen
-    for (const [i, height] of changes) this.heights[i] = height;
-    this.encoded = null;
-    this.markChanged();
+    this.write(changes);
     return { minX: toWorld(minIx), maxX: toWorld(maxIx), minZ: toWorld(minIz), maxZ: toWorld(maxIz) };
   }
 
@@ -310,14 +369,7 @@ export class TerrainMap {
 
   private computeMask(x: number, z: number): number {
     const rim = 1 - THREE.MathUtils.smoothstep(Math.hypot(x, z), TERRAIN_RADIUS - RIM_FADE, TERRAIN_RADIUS);
-    let distance = Infinity;
-    for (const c of this.contacts) {
-      distance = Math.min(distance, Math.hypot(x - c.x, z - c.z) - c.radius);
-    }
-    return (
-      rim *
-      THREE.MathUtils.smoothstep(distance, PROTECTED_MARGIN, PROTECTED_MARGIN + PROTECTED_FADE)
-    );
+    return rim * THREE.MathUtils.smoothstep(this.getDistanceToTree(x, z), 0, PROTECTED_FADE);
   }
 }
 
@@ -335,14 +387,14 @@ export function decodeTerrain(text: string): Float32Array | null {
   return Float32Array.from(values, (v) => THREE.MathUtils.clamp(v / 1000, -limit, limit));
 }
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
 }
 
 /** Liest zwischen den vier umliegenden Rasterpunkten ab; außerhalb des Rasters ist nichts verändert */
-function sampleGrid(valueAt: (index: number) => number, x: number, z: number): number {
+export function sampleGrid(valueAt: (index: number) => number, x: number, z: number): number {
   const fx = toIndex(x);
   const fz = toIndex(z);
   if (!(fx >= 0 && fz >= 0 && fx < SIZE - 1 && fz < SIZE - 1)) return 0;

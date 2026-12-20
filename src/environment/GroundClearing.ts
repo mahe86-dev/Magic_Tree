@@ -6,6 +6,7 @@ import { GrassField, grassDensityAt, type ShortGrassSpot } from './GrassField';
 import { applyTopSnowShader, type SnowUniform } from './snowShader';
 import {
   castRayOnGround,
+  GRID_SIZE,
   MAX_TERRAIN_OFFSET,
   mergeRegions,
   TERRAIN_CELL,
@@ -16,6 +17,26 @@ import {
   type TerrainRegion,
   type TerrainTool
 } from './TerrainMap';
+import { WATER_LEVEL, WaterMap } from './WaterMap';
+import { WaterStroke, type WaterTool } from './WaterStroke';
+
+/** Alle Werkzeuge im Bereich „Gelände“ */
+export type GroundTool = TerrainTool | WaterTool;
+
+export const isWaterTool = (tool: GroundTool): tool is WaterTool =>
+  tool === 'lake' || tool === 'river' || tool === 'drain';
+
+/** Boden und Wasser, wie sie zu einem bestimmten Zeitpunkt aussehen */
+export interface GroundShape {
+  /** Höhe des Bodens, im Wasser die des Grunds */
+  getHeightAt: HeightAt;
+  isWater: (x: number, z: number) => boolean;
+}
+
+/** Höhe dessen, was von oben zu sehen ist: der Boden oder das Wasser darüber */
+export function getSurfaceHeight(shape: GroundShape, x: number, z: number): number {
+  return shape.isWater(x, z) ? WATER_LEVEL : shape.getHeightAt(x, z);
+}
 
 export interface StoneFootprint {
   x: number;
@@ -39,6 +60,9 @@ const MOSS_COLOR = new THREE.Color(0x3f6b3c);
 const OUTER_COLOR = new THREE.Color(0x182b24);
 const LUSH_COLOR = new THREE.Color(0x568a45);
 const EARTH_COLOR = new THREE.Color(0x5d4a35);
+/** Nasser Sand am Ufer und dunkler Schlamm am Grund */
+const SHORE_COLOR = new THREE.Color(0x7c7255);
+const BED_COLOR = new THREE.Color(0x2c3a30);
 
 const GROUND_HALF = 60;
 /** Höchste natürliche Erhebung der Lichtung, großzügig gerundet */
@@ -69,7 +93,7 @@ const barenessFromNormal = (normalY: number): number =>
   THREE.MathUtils.smoothstep(1 - normalY, 0.18, 0.43);
 
 /** Höhe der Lichtung, bevor jemand den Boden formt */
-function getNaturalHeight(x: number, z: number): number {
+export function getNaturalHeight(x: number, z: number): number {
   const dist = Math.hypot(x, z);
   // Sanfter Hügel direkt unter dem Baum, danach leichte Waldboden-Wellen
   const mound = Math.exp(-(dist * dist) / 22) * 0.65;
@@ -78,11 +102,14 @@ function getNaturalHeight(x: number, z: number): number {
   return mound + hillRing + noise * THREE.MathUtils.smoothstep(dist, 1.2, 9) - 0.55;
 }
 
+/** So weit liegt ein Objekt auf der Lichtung höchstens von der Mitte entfernt */
+const MAX_SHORE_RADIUS = 20;
+
 /**
  * Erzeugt eine sanft gewölbte, moosige Märchenwald-Lichtung unter dem Baum
  * inkl. wiegender Grasbüschel (InstancedMesh), die unter platzierten Steinen sauber ausgeblendet werden.
  */
-export class GroundClearing {
+export class GroundClearing implements GroundShape {
   public readonly group = new THREE.Group();
   public readonly groundMesh: THREE.Mesh;
   private readonly snowUniform: SnowUniform;
@@ -91,9 +118,12 @@ export class GroundClearing {
   private readonly groundColor: THREE.Color;
   private season: Season = 'summer';
   public readonly terrain = new TerrainMap();
+  public readonly water = new WaterMap();
   private readonly axis = createGroundAxis();
   /** Natürliche Höhe jedes Netzpunkts; ihre Berechnung wäre beim Formen in jedem Bild zu teuer */
   private readonly naturalHeights: Float32Array;
+  /** Dasselbe für die Punkte des Höhenrasters, das in der Mitte des Netzes liegt */
+  private readonly naturalGrid: Float32Array;
 
   constructor(scene: THREE.Scene, wind: WindSystem, snowUniform: SnowUniform = { value: 0 }) {
     this.group.name = 'GroundClearing';
@@ -112,6 +142,11 @@ export class GroundClearing {
       this.naturalHeights[i] = getNaturalHeight(x, z);
       pos.setXYZ(i, x, this.naturalHeights[i], z);
     }
+    const margin = (points - GRID_SIZE) / 2;
+    this.naturalGrid = Float32Array.from({ length: GRID_SIZE * GRID_SIZE }, (_, i) => {
+      const iz = Math.floor(i / GRID_SIZE) + margin;
+      return this.naturalHeights[iz * points + (i % GRID_SIZE) + margin];
+    });
     // Fasst auch die höchsten und tiefsten Formen, damit der Boden nie aus dem Bild fällt
     plane.boundingSphere = new THREE.Sphere(new THREE.Vector3(), GROUND_HALF * 1.5);
 
@@ -141,8 +176,11 @@ export class GroundClearing {
       snow: this.snowUniform,
       groundTint: this.groundColor,
       getHeightAt: (x, z) => this.getHeightAt(x, z),
-      getGroundColorAt: (x, z, target) => this.getColorAt(x, z, this.getBareness(x, z), target),
-      getBareness: (x, z) => this.getBareness(x, z)
+      getGroundColorAt: (x, z, target) =>
+        this.getColorAt(x, z, this.getHeightAt(x, z), this.getBareness(x, z), target),
+      // Im Wasser und auf dem nassen Streifen davor wächst kein Gras
+      getBareness: (x, z) =>
+        Math.max(this.getBareness(x, z), this.getWetness(x, z, this.getHeightAt(x, z), 0.16))
     });
     this.group.add(this.grass.mesh);
 
@@ -197,10 +235,53 @@ export class GroundClearing {
       .normalize();
   }
 
-  /** Hält die jetzige Form des Bodens fest, auch wenn er danach verändert wird */
-  public snapshotHeights(): HeightAt {
+  public isWater = (x: number, z: number): boolean =>
+    this.water.isNearWet(x, z) && this.getHeightAt(x, z) < WATER_LEVEL;
+
+  /** Höhe dessen, was von oben zu sehen ist: der Boden oder das Wasser darüber */
+  public getSurfaceHeightAt(x: number, z: number): number {
+    const height = this.getHeightAt(x, z);
+    return height < WATER_LEVEL && this.water.isNearWet(x, z) ? WATER_LEVEL : height;
+  }
+
+  /**
+   * Die nächste trockene Stelle am Ufer, `margin` Meter vom Wasser entfernt, an der laut `isFree` noch
+   * Platz ist. Liefert den Punkt selbst, wenn er schon im Trockenen liegt.
+   */
+  public findShore(
+    x: number,
+    z: number,
+    margin = 0.3,
+    isFree: (x: number, z: number) => boolean = () => true
+  ): { x: number; z: number } {
+    if (!this.isWater(x, z)) return { x, z };
+    const land = this.water.findNearestLand(
+      x,
+      z,
+      (px, pz) =>
+        Math.hypot(px, pz) < MAX_SHORE_RADIUS && this.terrain.getLock(px, pz) === null && isFree(px, pz)
+    );
+    if (!land) return { x, z };
+    const length = Math.hypot(land.x - x, land.z - z);
+    for (let t = 0.1; t < length; t += 0.1) {
+      const at = (d: number) => ({
+        x: x + ((land.x - x) * d) / length,
+        z: z + ((land.z - z) * d) / length
+      });
+      const edge = at(t);
+      if (this.isWater(edge.x, edge.z)) continue;
+      const spot = at(Math.min(length, t + margin));
+      return this.isWater(spot.x, spot.z) || !isFree(spot.x, spot.z) ? land : spot;
+    }
+    return land;
+  }
+
+  /** Hält Boden und Wasser fest, auch wenn sie danach verändert werden */
+  public snapshotShape(): GroundShape {
     const offsetAt = this.terrain.snapshot();
-    return (x, z) => getNaturalHeight(x, z) + offsetAt(x, z);
+    const isNearWet = this.water.snapshot();
+    const getHeightAt: HeightAt = (x, z) => getNaturalHeight(x, z) + offsetAt(x, z);
+    return { getHeightAt, isWater: (x, z) => isNearWet(x, z) && getHeightAt(x, z) < WATER_LEVEL };
   }
 
   /**
@@ -219,13 +300,30 @@ export class GroundClearing {
       if (!part) continue;
       region = mergeRegions(region, part);
     }
-    if (region) this.refreshGround(region);
-    return region;
+    return region && this.refreshGround(region);
   }
 
-  public loadTerrain(text: string): void {
-    if (text === this.terrain.encode()) return;
-    this.terrain.load(text);
+  public startWaterStroke(tool: WaterTool, radius: number): WaterStroke {
+    return new WaterStroke(tool, radius, this.terrain, this.water, this.naturalGrid);
+  }
+
+  /** Gräbt das Gewässer entlang einiger Punkte weiter und lässt das Wasser einlaufen */
+  public extendWater(
+    stroke: WaterStroke,
+    path: ReadonlyArray<{ x: number; z: number }>
+  ): TerrainRegion | null {
+    return this.refreshGround(stroke.extend(path));
+  }
+
+  public finishWater(stroke: WaterStroke): TerrainRegion | null {
+    return this.refreshGround(stroke.finish());
+  }
+
+  /** Übernimmt gespeicherte Formen und Gewässer (siehe `TerrainMap.encode` und `WaterMap.encode`) */
+  public loadGround(terrain: string, water: string): void {
+    if (terrain === this.terrain.encode() && water === this.water.encode()) return;
+    this.terrain.load(terrain);
+    this.water.load(water);
     this.refreshGround(WHOLE_GROUND);
   }
 
@@ -236,9 +334,18 @@ export class GroundClearing {
     return true;
   }
 
-  private refreshGround(region: TerrainRegion): void {
-    this.updateMesh(region);
-    this.grass.followGround(region);
+  /** Liefert den Ausschnitt, der sich geändert hat: Das Wasser kann auch außerhalb von `region` einlaufen */
+  private refreshGround(region: TerrainRegion | null): TerrainRegion | null {
+    const flooded = this.flood();
+    const changed = region && flooded ? mergeRegions(flooded, region) : (flooded ?? region);
+    if (!changed) return null;
+    this.updateMesh(changed);
+    this.grass.followGround(changed);
+    return changed;
+  }
+
+  private flood(): TerrainRegion | null {
+    return this.water.flood((i) => this.naturalGrid[i] + this.terrain.getOffset(i));
   }
 
   private updateMesh(region: TerrainRegion): void {
@@ -277,7 +384,8 @@ export class GroundClearing {
           .set(-riseX / (axis[right] - axis[left]), 1, -riseZ / (axis[down] - axis[up]))
           .normalize();
         normal.setXYZ(i, slope.x, slope.y, slope.z);
-        this.getColorAt(axis[ix], axis[iz], barenessFromNormal(slope.y), tint).toArray(color.array, i * 3);
+        this.getColorAt(axis[ix], axis[iz], position.getY(i), barenessFromNormal(slope.y), tint);
+        tint.toArray(color.array, i * 3);
       }
     }
 
@@ -292,8 +400,19 @@ export class GroundClearing {
     return barenessFromNormal(this.getNormalAt(x, z).y);
   }
 
-  /** Wo ein Strahl auf den Boden trifft, auf Wunsch auf eine frühere Form des Bodens */
-  public findHit(ray: THREE.Ray, heightAt: HeightAt = (x, z) => this.getHeightAt(x, z)): THREE.Vector3 | null {
+  /** Wie nass der Boden ist (0–1): am Grund ganz, darüber bis `height` Meter über dem Wasser abnehmend */
+  private getWetness(x: number, z: number, groundHeight: number, height: number): number {
+    if (!this.water.hasWater || groundHeight > WATER_LEVEL + height) return 0;
+    const { smoothstep } = THREE.MathUtils;
+    const nearness = 1 - smoothstep(this.water.getDistanceAt(x, z), 0.8, 2);
+    return nearness * (1 - smoothstep(groundHeight - WATER_LEVEL, 0, height));
+  }
+
+  /** Wo ein Strahl auf den Boden oder das Wasser trifft, auf Wunsch zu einem früheren Zeitpunkt */
+  public findHit(ray: THREE.Ray, shape?: GroundShape): THREE.Vector3 | null {
+    const heightAt: HeightAt = shape
+      ? (x, z) => getSurfaceHeight(shape, x, z)
+      : (x, z) => this.getSurfaceHeightAt(x, z);
     return castRayOnGround(ray, heightAt, GROUND_HALF, MAX_NATURAL_HEIGHT + MAX_TERRAIN_OFFSET);
   }
 
@@ -312,15 +431,24 @@ export class GroundClearing {
     });
   }
 
-  /** Moosiges Grün unter dem Baum, heller wo Gras wächst, außen tiefes Waldgrün, am Steilhang Erde */
-  private getColorAt(x: number, z: number, bareness: number, target: THREE.Color): THREE.Color {
+  /** Moosiges Grün unter dem Baum, heller wo Gras wächst, außen tiefes Waldgrün, am Steilhang Erde, am Ufer Sand */
+  private getColorAt(
+    x: number,
+    z: number,
+    height: number,
+    bareness: number,
+    target: THREE.Color
+  ): THREE.Color {
     const mossNoise = fbm2D(x * 0.25 + 31, z * 0.25 + 17, 2);
+    const wetness = this.getWetness(x, z, height, 0.22);
     return target
       .copy(CENTER_COLOR)
       .lerp(MOSS_COLOR, mossNoise * 0.85)
       .lerp(OUTER_COLOR, THREE.MathUtils.smoothstep(Math.hypot(x, z), 6, 36))
       .lerp(LUSH_COLOR, grassDensityAt(x, z) * 0.5)
-      .lerp(EARTH_COLOR, bareness * 0.85);
+      .lerp(EARTH_COLOR, bareness * 0.85)
+      .lerp(SHORE_COLOR, wetness * 0.9)
+      .lerp(BED_COLOR, wetness * THREE.MathUtils.smoothstep(WATER_LEVEL - height, 0.05, 0.45));
   }
 
   /**

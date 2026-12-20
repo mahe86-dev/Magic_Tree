@@ -1,4 +1,4 @@
-import type { TerrainTool } from '../environment/TerrainMap';
+import type { GroundTool } from '../environment/GroundClearing';
 import type { FoliageStyle, Season, TreeSpeciesId, TreeSketchData } from '../tree/types';
 
 export type AppMode = 'view' | 'edit';
@@ -77,6 +77,8 @@ export interface SerializedScene {
   objects: SerializedPlacedObject[];
   /** Geformter Boden (siehe `TerrainMap.encode`); fehlt er, ist die Lichtung noch unverändert */
   terrain?: string;
+  /** Gemalte Seen und Flüsse (siehe `WaterMap.encode`); ihr Bett gehört zu `terrain` */
+  water?: string;
   /** Markiert, dass Default-Steine bereits als Baukasten-Objekte verwaltet werden */
   stonesManaged?: boolean;
 }
@@ -92,9 +94,9 @@ export interface AppStateSnapshot {
   objectCategory: BaukastenFilterCategory;
   activeObjectTool: string; // pluginId, 'move' oder 'erase'
   editAngleDeg: number; // 0..360
-  terrainTool: TerrainTool;
+  terrainTool: GroundTool;
   terrainBrushSize: TerrainBrushSize;
-  /** Wurde der Boden geformt? */
+  /** Wurde der Boden geformt oder ein Gewässer gemalt? */
   hasTerrain: boolean;
   skyCategory: SkyCategory;
   skyTool: SkyTool;
@@ -140,7 +142,7 @@ export class AppState {
   public objectCategory: BaukastenFilterCategory = 'all';
   public activeObjectTool = 'liana';
   public editAngleDeg = 0;
-  public terrainTool: TerrainTool = 'raise';
+  public terrainTool: GroundTool = 'raise';
   public terrainBrushSize: TerrainBrushSize = 'medium';
   public hasTerrain = false;
   public skyCategory: SkyCategory = 'celestial';
@@ -245,7 +247,7 @@ export class AppState {
     this.emit();
   }
 
-  public setTerrainTool(tool: TerrainTool): void {
+  public setTerrainTool(tool: GroundTool): void {
     this.terrainTool = tool;
     this.emit();
   }

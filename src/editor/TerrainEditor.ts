@@ -1,13 +1,19 @@
 import * as THREE from 'three';
-import type { GroundClearing } from '../environment/GroundClearing';
+import {
+  getSurfaceHeight,
+  isWaterTool,
+  type GroundClearing,
+  type GroundShape,
+  type GroundTool
+} from '../environment/GroundClearing';
 import {
   mergeRegions,
   TERRAIN_CELL,
   TERRAIN_RADIUS,
-  type HeightAt,
   type TerrainRegion,
   type TerrainTool
 } from '../environment/TerrainMap';
+import { getRoomForWater, TREE_DISTANCE, type WaterStroke } from '../environment/WaterStroke';
 import { GroundFollower } from '../objects/groundFollow';
 import type { SceneObjectManager } from '../objects/ObjectRegistry';
 import { screenToNdc, type ScreenPoint } from './ProjectionMapper';
@@ -17,11 +23,11 @@ export interface TerrainEditorHost {
   objects: SceneObjectManager;
   getCamera: () => THREE.Camera;
   getSize: () => { width: number; height: number };
-  getBrush: () => { tool: TerrainTool; radius: number };
+  getBrush: () => { tool: GroundTool; radius: number };
   /** Der Boden ändert sich gerade unter dem Finger */
   onSculpt: (region: TerrainRegion) => void;
   /** Ein Strich ist fertig und hat etwas verändert */
-  onCommit: (tool: TerrainTool) => void;
+  onCommit: (tool: GroundTool) => void;
   onMessage: (text: string) => void;
 }
 
@@ -36,15 +42,20 @@ export interface TerrainGuide {
 export type TerrainPointerPhase = 'down' | 'move' | 'up' | 'leave';
 
 interface Stroke {
-  tool: TerrainTool;
+  tool: GroundTool;
   radius: number;
+  /** Liegt der Anfang an einer Stelle, an der kein Wasser stehen kann? */
+  lock: 'tree' | 'rim' | null;
+  /** Nur bei den Wasser-Werkzeugen */
+  water: WaterStroke | null;
   /**
    * Gezielt wird auf den Boden, wie er beim Ansetzen war. Auf dem gewachsenen Hügel träfe der Finger
    * eine Stelle näher an der Kamera, und der Pinsel würde beim Halten davonwandern.
    */
-  before: HeightAt;
+  before: GroundShape;
   /** Derselbe Stand zum Zurückholen, falls der Strich nichts Sichtbares bewirkt */
   savedTerrain: string;
+  savedWater: string;
   follower: GroundFollower;
   last: THREE.Vector3;
   region: TerrainRegion | null;
@@ -57,22 +68,41 @@ const TAP_AMOUNT = 0.1;
 /** Glättungsdurchgänge je Sekunde */
 const SMOOTH_SPEED = 14;
 /** Darunter ist ein Strich nicht zu sehen und zählt nicht als Änderung (in Metern) */
-const MIN_VISIBLE_CHANGE: Record<TerrainTool, number> = { raise: 0.02, lower: 0.02, smooth: 0.004 };
+const MIN_VISIBLE_CHANGE: Record<GroundTool, number> = {
+  raise: 0.02,
+  lower: 0.02,
+  smooth: 0.004,
+  lake: 0.05,
+  river: 0.05,
+  drain: 0.05
+};
+/** Erst nach diesem Stück wächst ein Gewässer weiter (Meter) */
+const WATER_STEP = 0.15;
 const OUTLINE_STEPS = 56;
 
-const NOTHING_CHANGED: Record<TerrainTool, string> = {
+const NOTHING_CHANGED: Record<GroundTool, string> = {
   raise: 'Höher geht es hier nicht',
   lower: 'Tiefer geht es hier nicht',
-  smooth: 'Hier ist der Boden schon glatt'
+  smooth: 'Hier ist der Boden schon glatt',
+  lake: 'Hier ist schon Wasser',
+  river: 'Hier ist schon Wasser',
+  drain: 'Hier ist kein Wasser'
 };
 const LOCKED = {
   tree: '🔒 Rund um den Baum bleibt der Boden, wie er ist',
   rim: 'So weit draußen lässt sich der Boden nicht formen'
 };
+const LOCKED_FOR_WATER = {
+  tree: '🔒 Direkt am Baum bleibt es trocken',
+  rim: 'So weit draußen kann kein Wasser stehen'
+};
 
 const raycaster = new THREE.Raycaster();
 
-/** Werkzeuge im Bereich „Gelände“: Der Boden wächst, sinkt oder glättet sich, solange der Finger liegt. */
+/**
+ * Werkzeuge im Bereich „Gelände“: Der Boden wächst, sinkt oder glättet sich, solange der Finger liegt.
+ * Seen und Flüsse graben sich entlang der gemalten Linie ein.
+ */
 export class TerrainEditor {
   private stroke: Stroke | null = null;
   private pointer: ScreenPoint | null = null;
@@ -87,7 +117,9 @@ export class TerrainEditor {
 
   public update(dt: number): void {
     const { stroke } = this;
-    if (stroke) this.sculptTo(stroke, (stroke.tool === 'smooth' ? SMOOTH_SPEED : SCULPT_SPEED) * dt);
+    if (!stroke) return;
+    if (stroke.water) this.extendWater(stroke, stroke.water);
+    else this.sculptTo(stroke, (stroke.tool === 'smooth' ? SMOOTH_SPEED : SCULPT_SPEED) * dt);
   }
 
   /** Schließt einen laufenden Strich ab, auch wenn der Finger noch liegt */
@@ -95,34 +127,52 @@ export class TerrainEditor {
     const { stroke } = this;
     if (!stroke) return;
     this.stroke = null;
-    const { tool, region, follower, savedTerrain } = stroke;
+    const { tool, lock, water, follower, savedTerrain, savedWater } = stroke;
     const { ground } = this.host;
+    if (water) {
+      this.extendWater(stroke, water);
+      const filled = ground.finishWater(water);
+      if (filled) {
+        stroke.region = mergeRegions(stroke.region, filled);
+        this.host.onSculpt(filled);
+      }
+    }
     ground.terrain.roundToSaved();
-    const isVisible = this.getPeakChange(stroke.before) >= MIN_VISIBLE_CHANGE[tool];
+    const { region } = stroke;
+    // Eine Delle am Ufer allein ist noch kein See: Bei Gewässern zählt, was sich im Nassen getan hat
+    const addsWater = tool === 'lake' || tool === 'river';
+    const isVisible = this.getPeakChange(stroke.before, addsWater) >= MIN_VISIBLE_CHANGE[tool];
     if (region && !isVisible) {
-      ground.loadTerrain(savedTerrain);
+      ground.loadGround(savedTerrain, savedWater);
       this.host.onSculpt(region);
     }
     follower.apply();
     if (isVisible) this.host.onCommit(tool);
-    else this.host.onMessage(NOTHING_CHANGED[tool]);
+    else this.host.onMessage(lock ? LOCKED_FOR_WATER[lock] : NOTHING_CHANGED[tool]);
   }
 
   public getGuide(): TerrainGuide {
     const { ground } = this.host;
     const onGround = (x: number, z: number): THREE.Vector3 =>
-      new THREE.Vector3(x, ground.getHeightAt(x, z) + 0.04, z);
+      new THREE.Vector3(x, ground.getSurfaceHeightAt(x, z) + 0.04, z);
     const center = this.findTarget();
-    const radius = this.stroke?.radius ?? this.host.getBrush().radius;
+    const { tool, radius } = this.stroke ?? this.host.getBrush();
+    const canFlood = tool === 'lake' || tool === 'river';
     return {
-      contours: ground.terrain.getContours().map(({ from, to, level }) => ({
-        from: onGround(from.x, from.z),
-        to: onGround(to.x, to.z),
-        isRaised: level > 0
-      })),
-      protectedArea: ground.terrain.getProtectedOutline(OUTLINE_STEPS).map(({ x, z }) => onGround(x, z)),
+      contours: ground.terrain
+        .getContours()
+        // Unter Wasser sieht man den Grund nicht, dort würden die Linien nur stören
+        .filter(({ from, to }) => !ground.isWater((from.x + to.x) / 2, (from.z + to.z) / 2))
+        .map(({ from, to, level }) => ({
+          from: onGround(from.x, from.z),
+          to: onGround(to.x, to.z),
+          isRaised: level > 0
+        })),
+      protectedArea: ground.terrain
+        .getProtectedOutline(OUTLINE_STEPS, canFlood ? TREE_DISTANCE : 0)
+        .map(({ x, z }) => onGround(x, z)),
       brush: center && {
-        isLocked: !this.stroke && ground.terrain.getLock(center.x, center.z) !== null,
+        isLocked: !this.stroke && this.getLock(tool, center) !== null,
         outline: Array.from({ length: OUTLINE_STEPS }, (_, i) => {
           const angle = (i / OUTLINE_STEPS) * Math.PI * 2;
           return onGround(center.x + Math.cos(angle) * radius, center.z + Math.sin(angle) * radius);
@@ -141,30 +191,63 @@ export class TerrainEditor {
     const { ground, objects, getBrush } = this.host;
     const target = this.findTarget();
     if (!target) return;
-    const lock = ground.terrain.getLock(target.x, target.z);
-    if (lock) {
+    const { tool, radius } = getBrush();
+    const lock = this.getLock(tool, target);
+    // Ein Fluss darf am Rand der Lichtung oder am Baum beginnen: Wasser kommt erst, wo Platz dafür ist
+    if (lock && !isWaterTool(tool)) {
       this.host.onMessage(LOCKED[lock]);
       return;
     }
-    const { tool, radius } = getBrush();
-    const before = ground.snapshotHeights();
+    const before = ground.snapshotShape();
     this.stroke = {
       tool,
       radius,
+      lock,
+      water: isWaterTool(tool) ? ground.startWaterStroke(tool, radius) : null,
       before,
       savedTerrain: ground.terrain.encode(),
+      savedWater: ground.water.encode(),
       follower: new GroundFollower(objects, ground, before),
       last: target,
       region: null
     };
-    this.sculptTo(this.stroke, tool === 'smooth' ? 1 : TAP_AMOUNT);
+    if (this.stroke.water) this.paintWater(this.stroke, this.stroke.water, [target]);
+    else this.sculptTo(this.stroke, tool === 'smooth' ? 1 : TAP_AMOUNT);
+  }
+
+  private getLock(tool: GroundTool, { x, z }: THREE.Vector3): 'tree' | 'rim' | null {
+    const { terrain } = this.host.ground;
+    if (tool === 'drain') return null;
+    if (!isWaterTool(tool)) return terrain.getLock(x, z);
+    if (getRoomForWater(terrain, x, z) > 0) return null;
+    return terrain.getDistanceToTree(x, z) < TREE_DISTANCE ? 'tree' : 'rim';
+  }
+
+  /** Führt das Gewässer bis unter den Finger weiter */
+  private extendWater(stroke: Stroke, water: WaterStroke): void {
+    const target = this.findTarget();
+    if (!target || target.distanceTo(stroke.last) < WATER_STEP) return;
+    // Auch ein schneller Wisch ergibt eine durchgehende Linie mit Stützpunkten für die Strömung
+    const steps = Math.ceil(target.distanceTo(stroke.last) / 0.5);
+    const path = Array.from({ length: steps }, (_, i) => stroke.last.clone().lerp(target, (i + 1) / steps));
+    stroke.last = target;
+    this.paintWater(stroke, water, path);
+  }
+
+  private paintWater(stroke: Stroke, water: WaterStroke, path: THREE.Vector3[]): void {
+    const region = this.host.ground.extendWater(water, path);
+    if (!region) return;
+    stroke.region = mergeRegions(stroke.region, region);
+    stroke.follower.preview();
+    this.host.onSculpt(region);
   }
 
   private sculptTo(stroke: Stroke, amount: number): void {
     // Über dem Horizont gibt es keinen Boden: Der Pinsel wartet, bis der Finger zurückkommt
     const target = this.findTarget();
     if (!target) return;
-    const { tool, radius, last, follower } = stroke;
+    const { radius, last, follower } = stroke;
+    const tool = stroke.tool as TerrainTool;
     // Auch ein schneller Wisch soll eine durchgehende Spur hinterlassen
     const steps = Math.max(1, Math.ceil(last.distanceTo(target) / (radius * 0.35)));
     const path = Array.from({ length: steps }, (_, i) => last.clone().lerp(target, (i + 1) / steps));
@@ -176,12 +259,18 @@ export class TerrainEditor {
     this.host.onSculpt(region);
   }
 
-  private getPeakChange(before: HeightAt): number {
+  /** Größter Höhenunterschied zu vorher, am Boden oder an der Wasseroberfläche */
+  private getPeakChange(before: GroundShape, isOnlyInWater: boolean): number {
     const { ground } = this.host;
     let peak = 0;
     for (let x = -TERRAIN_RADIUS; x <= TERRAIN_RADIUS; x += TERRAIN_CELL) {
       for (let z = -TERRAIN_RADIUS; z <= TERRAIN_RADIUS; z += TERRAIN_CELL) {
-        peak = Math.max(peak, Math.abs(ground.getHeightAt(x, z) - before(x, z)));
+        if (isOnlyInWater && !ground.isWater(x, z)) continue;
+        peak = Math.max(
+          peak,
+          Math.abs(ground.getHeightAt(x, z) - before.getHeightAt(x, z)),
+          Math.abs(ground.getSurfaceHeightAt(x, z) - getSurfaceHeight(before, x, z))
+        );
       }
     }
     return peak;

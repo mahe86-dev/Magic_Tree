@@ -52,7 +52,12 @@ function createEditor() {
     getSize: () => SIZE,
     getTree: () => tree,
     groundMesh,
-    getGroundHeight: groundHeight,
+    ground: {
+      getHeightAt: groundHeight,
+      getNormalAt: () => new THREE.Vector3(0, 1, 0),
+      isWater: () => false,
+      findShore: (x, z) => ({ x, z })
+    },
     onCommit: (done, undone) => {
       commits.push(`${done} / ${undone}`);
       editor.refresh();

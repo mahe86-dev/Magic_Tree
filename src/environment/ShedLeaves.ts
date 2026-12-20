@@ -7,6 +7,7 @@ import { createRng, randRange } from '../utils/rng';
 import type { StoneFootprint } from './GroundClearing';
 import { createFootprintTest } from './footprints';
 import type { TerrainRegion } from './TerrainMap';
+import { WATER_LEVEL, type WaterMap } from './WaterMap';
 
 const MAX_FALLING = 40;
 const MAX_ON_GROUND = 420;
@@ -59,7 +60,9 @@ export class ShedLeaves {
 
   constructor(
     scene: THREE.Scene,
-    private readonly getGroundHeight: (x: number, z: number) => number
+    /** Oberfläche des Bodens, auf Seen und Flüssen die des Wassers */
+    private readonly getGroundHeight: (x: number, z: number) => number,
+    private readonly water?: WaterMap
   ) {
     this.group.name = 'ShedLeaves';
     this.fallingMesh = this.createMesh('FallingLeaves', MAX_FALLING);
@@ -184,8 +187,15 @@ export class ShedLeaves {
       color.copy(palette[Math.floor(rng() * palette.length)]);
       color.offsetHSL(randRange(rng, -0.02, 0.02), 0, isLeaf ? randRange(rng, -0.09, 0.02) : 0);
       if (isCovered(x, z)) continue;
+      const height = this.getGroundHeight(x, z);
+      if (height === WATER_LEVEL) {
+        // Auf stillem Wasser treibt nur vereinzelt Laub, ein Fluss nimmt alles mit
+        if (i % 5 > 1 || this.water!.getFlowAt(x, z) > 0.1) continue;
+        tilt[0] = 0;
+        tilt[2] = 0;
+      }
 
-      this.dummy.position.set(x, this.getGroundHeight(x, z) + LITTER_LIFT, z);
+      this.dummy.position.set(x, height + LITTER_LIFT, z);
       slope.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, this.getGroundNormal(x, z));
       turn.setFromEuler(flat.set(tilt[0], tilt[1], tilt[2]));
       this.dummy.quaternion.copy(slope).multiply(turn);
