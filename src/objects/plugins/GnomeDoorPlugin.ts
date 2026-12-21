@@ -116,7 +116,7 @@ function addLantern(iron: ModelBuilder, glass: ModelBuilder): void {
   glass.add(new THREE.CylinderGeometry(0.1, 0.09, 0.22, 6), 0xffc765, { position: [x, y - 0.02, z] });
 }
 
-function addDoorstep(builder: ModelBuilder, { rng, groundAt, back }: GnomeSite, wood: number): void {
+function addDoorstep(builder: ModelBuilder, { rng, groundAt, barkAt }: GnomeSite, wood: number): void {
   if (groundAt) {
     // Trittsteine, die vor der Tür im Waldboden liegen
     for (const { z, width, depth } of [
@@ -138,17 +138,19 @@ function addDoorstep(builder: ModelBuilder, { rng, groundAt, back }: GnomeSite, 
     }
     return;
   }
-  // Hoch oben am Stamm: kleiner Holztritt auf zwei Streben
+  // Hoch oben am Stamm: kleiner Holztritt auf zwei Streben. Er beginnt dort, wo die Rinde aufhört
+  const start = Math.max(0.1, barkAt(0, -1.3));
   const plank = (x: number, _y: number, z: number, target: THREE.Color): THREE.Color =>
     shade(target.setHex(wood), (noise2D(x * 3, z * 16) - 0.5) * 0.5);
   for (let i = 0; i < 3; i++) {
     builder.add(new THREE.BoxGeometry(1.5 - i * 0.16, 0.075, 0.2, 6, 1, 1), plank, {
-      position: [0, -1.17 + randRange(rng, -0.01, 0.01), 0.2 + i * 0.215]
+      position: [0, -1.17 + randRange(rng, -0.01, 0.01), start + 0.1 + i * 0.215]
     });
   }
-  const depth = 0.62 - Math.max(back, -0.9);
+  const end = start + 0.52;
+  const depth = end + 0.1 - Math.max(barkAt(0.5, -1.7), -0.9);
   builder.addPair(() => new THREE.BoxGeometry(0.09, 0.09, Math.hypot(depth, 0.55)), wood, {
-    position: [0.5, -1.2 - 0.275, 0.62 - depth / 2],
+    position: [0.5, -1.2 - 0.275, end - depth / 2],
     rotation: [-Math.atan2(0.55, depth), 0, 0]
   });
 }

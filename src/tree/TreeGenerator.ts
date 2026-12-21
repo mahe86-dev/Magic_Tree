@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { WindSystem } from '../core/WindSystem';
 import { applyTopSnowShader, type SnowUniform } from '../environment/snowShader';
 import { createRng, randRange } from '../utils/rng';
+import { BarkCutter } from './barkCut';
 import { createBarkMaterial } from './BarkMaterial';
 import {
   createRealisticBroadleafSprayGeometry,
@@ -105,6 +106,8 @@ export function generateTreeFromSketch(
     group.add(snowBlanket);
   }
 
+  const cutters = [barkMesh, ...(snowBlanket ? [snowBlanket] : [])].map((mesh) => new BarkCutter(mesh));
+
   let xRayActive = false;
   const setFoliageXRay = (enabled: boolean): void => {
     xRayActive = enabled;
@@ -126,6 +129,7 @@ export function generateTreeFromSketch(
   };
 
   const dispose = (): void => {
+    for (const cutter of cutters) cutter.dispose();
     barkGeometry.dispose();
     barkMaterial.map?.dispose();
     barkMaterial.bumpMap?.dispose();
@@ -144,6 +148,7 @@ export function generateTreeFromSketch(
   return {
     group,
     barkMesh,
+    barkGeometry,
     foliageMeshes: leafLayers.map((layer) => layer.mesh),
     skeleton,
     leafSpots: foliage.leafSpots,
@@ -151,6 +156,7 @@ export function generateTreeFromSketch(
     setSeason: (next, animate) => foliage.setSeason(next, animate),
     update: (dt) => foliage.update(dt),
     updateSnowVisibility,
+    cutOpenings: (openings) => cutters.forEach((cutter) => cutter.update(openings)),
     dispose
   };
 }

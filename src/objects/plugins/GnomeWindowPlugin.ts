@@ -112,8 +112,9 @@ function createValance({ cloth, trim }: Fabric): THREE.BufferGeometry {
 }
 
 /** Fensterbank, meist mit Blumenkasten; liefert die Blüten getrennt, weil sie im Winter fehlen */
-function addWindowSill(builder: ModelBuilder, rng: () => number, wood: number): THREE.BufferGeometry | undefined {
-  const [y, z] = [-1.14, FRAME_FRONT + 0.02];
+function addWindowSill(builder: ModelBuilder, { rng, barkAt }: GnomeSite, wood: number): THREE.BufferGeometry | undefined {
+  // Die Bank liegt auf dem Rindenwulst auf
+  const [y, z] = [-1.14, FRAME_FRONT + 0.02 + THREE.MathUtils.clamp(barkAt(0, -1.3) - 0.2, 0, 0.4)];
   const plank = (x: number, _y: number, pz: number, target: THREE.Color): THREE.Color =>
     shade(target.setHex(wood), (noise2D(x * 3, pz * 14) - 0.4) * 0.45);
   builder
@@ -183,7 +184,7 @@ function buildWindow(site: GnomeSite): GnomeModel {
       })
       .add(new THREE.SphereGeometry(0.045, 8, 6), fabric.trim, { position: [side * 0.74, TIE_Y - 0.01, 0.215] });
   }
-  const blossoms = addWindowSill(solid, rng, wood);
+  const blossoms = addWindowSill(solid, site, wood);
 
   return {
     layers: [

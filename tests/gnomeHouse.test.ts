@@ -8,6 +8,7 @@ import { SceneObjectManager } from '../src/objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from '../src/objects/plugins';
 import type { SurfaceSpot } from '../src/objects/treeAttachment';
 import type { PlacedObjectInstance } from '../src/objects/types';
+import { BarkRelief } from '../src/tree/barkCut';
 import { createPresetSketch } from '../src/tree/species';
 import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
 import type { GeneratedTree, TreeSpeciesId } from '../src/tree/types';
@@ -27,6 +28,7 @@ function createScene(species: TreeSpeciesId) {
   const world = { tree: trees.get(species)!, night: false, snow: { value: 0 } };
   const manager = new SceneObjectManager(new THREE.Scene(), registry, {
     getSkeleton: () => world.tree.skeleton,
+    getBark: () => world.tree.barkGeometry,
     wind: new WindSystem(),
     isNight: () => world.night,
     getGroundHeight: () => GROUND_Y,
@@ -56,6 +58,14 @@ function getAxis({ skeleton }: GeneratedTree, y: number): THREE.Vector3 {
   const seg = trunk.find((s) => s.start.y <= y && s.end.y >= y) ?? trunk[0];
   const t = THREE.MathUtils.clamp((y - seg.start.y) / (seg.end.y - seg.start.y), 0, 1);
   return seg.start.clone().lerp(seg.end, t);
+}
+
+/** Nur die Dreiecke, die wirklich gezeichnet werden */
+function createDrawnGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const drawn = new THREE.BufferGeometry();
+  drawn.setAttribute('position', geometry.attributes.position);
+  drawn.setIndex([...geometry.index!.array.slice(0, geometry.drawRange.count)]);
+  return drawn;
 }
 
 const spotOf = (inst: PlacedObjectInstance): SurfaceSpot => (inst.data.spots as SurfaceSpot[])[0];
@@ -107,6 +117,41 @@ describe('Wichteltür', () => {
     expect(spots).toHaveLength(2);
     for (const { z } of spots) expect(z).toBeGreaterThan(spotOf(door).z);
     expect(getShortGrassSpots([tap('gnome-door', 0, 2)!], flat)).toEqual([]);
+  });
+});
+
+describe('Sitz im Stamm', () => {
+  it.each(SPECIES)('%s: Tür und Fenster stecken in der Rinde, und nichts davon liegt vor ihnen', (species) => {
+    const { tap, manager, world } = createScene(species);
+    for (const [id, y] of [['gnome-door', 0.55], ['gnome-window', 2.6]] as const) {
+      for (const angle of ANGLES.filter((_, i) => i % 4 === 0)) {
+        const inst = tap(id, angle, y);
+        if (!inst) continue;
+        const { x, z, nx, nz } = spotOf(inst);
+        const { position, scale } = inst.object3D;
+        // Vorderkante der Einfassung, gemessen von der Rinde in der Mitte
+        const depth = ((position.x - x) * nx + (position.z - z) * nz) / scale.x;
+        expect(depth).toBeLessThan(0.26);
+        expect(depth).toBeGreaterThan(-0.6);
+
+        world.tree.cutOpenings(manager.getOpenings());
+        inst.object3D.updateMatrixWorld(true);
+        const relief = new BarkRelief(
+          createDrawnGeometry(world.tree.barkMesh.geometry),
+          inst.object3D.matrixWorld.clone().invert(),
+          1.3,
+          0.05,
+          inst.opening!.front
+        );
+        for (let i = 0; i < 40; i++) {
+          const [turn, r] = [i * 2.4, Math.sqrt(i / 40) * 1.18];
+          expect(relief.getHeight(Math.sin(turn) * r, Math.cos(turn) * r), `${id} ${angle}`).toBeNull();
+        }
+        manager.removeById(inst.id);
+      }
+    }
+    world.tree.cutOpenings([]);
+    expect(world.tree.barkMesh.geometry).toBe(world.tree.barkGeometry);
   });
 });
 

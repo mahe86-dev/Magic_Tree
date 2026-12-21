@@ -206,8 +206,7 @@ export function findTrunkPlace(
     limbRadius: limb.radius
   };
   if (keepFacing) return place;
-  const { front } = measureBark(place, skeleton, isStanding ? 0.1 : -1.1);
-  return front > place.radius * MAX_BULGE ? null : place;
+  return measureBulge(place, skeleton, isStanding ? 0.1 : -1.1) > place.radius * MAX_BULGE ? null : place;
 }
 
 /** Dünne Zweige vor dem Stamm sind kein Hindernis; an allem Dickeren entscheidet sich, ob es passt */
@@ -216,33 +215,25 @@ export function isThinTwig(spot: SurfaceSpot, { minLimbRadius }: TrunkMount, ske
   return touched !== null && !isRoot(touched.seg) && touched.radius < minLimbRadius;
 }
 
-/** Wie weit die Rinde rund um die Öffnung vor- und zurückspringt, gemessen von ihrer Mitte aus */
-export function measureBark(
-  { point, facing, radius, limbRadius }: TrunkPlace,
-  skeleton: TreeSkeleton,
-  /** Nur was höher sitzt, zählt als Vorsprung: Den unteren Rand dürfen Wurzeln umschließen */
-  lowest = -0.6
-): { front: number; back: number } {
-  const reach = radius * FRAME_SIZE;
+/**
+ * Wie weit Äste und Rinde vor der Mitte der Öffnung vorstehen.
+ * @param lowest Nur was höher sitzt, zählt (−1 = Unterkante): Wurzeln dürfen den unteren Rand umschließen
+ */
+function measureBulge({ point, facing, radius }: TrunkPlace, skeleton: TreeSkeleton, lowest: number): number {
   const segments = skeleton.segments.filter((seg) => {
     const thickness = projectOnSegment(seg, point, nearest);
-    return point.distanceTo(nearest) - thickness < reach + 0.5;
+    return point.distanceTo(nearest) - thickness < radius + 0.5;
   });
   const side = new THREE.Vector3(facing.z, 0, -facing.x);
   const origin = new THREE.Vector3();
-  // Ist der Stamm schmaler als die Einfassung, endet sie kurz vor seiner Mitte
-  const deepest = -limbRadius * 0.7;
   let front = 0;
-  let back = 0;
-  for (const share of [0.55, 1, FRAME_SIZE]) {
+  for (const share of [0.55, 1]) {
     for (let i = 0; i < 12; i++) {
       const angle = (i / 12) * Math.PI * 2;
       origin.copy(point).addScaledVector(side, Math.cos(angle) * radius * share);
       origin.y += Math.sin(angle) * radius * share;
-      const offset = probeBark(origin, facing, segments, 0.5, deepest);
-      if (offset !== null && share <= 1 && Math.sin(angle) > lowest) front = Math.max(front, offset);
-      back = Math.min(back, offset ?? deepest);
+      if (Math.sin(angle) > lowest) front = Math.max(front, probeBark(origin, facing, segments, 0.5, 0) ?? 0);
     }
   }
-  return { front, back };
+  return front;
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { SerializedPlacedObject } from '../core/AppState';
 import { projectWorldToScreen, type ScreenPoint } from '../editor/ProjectionMapper';
+import type { BarkOpening } from '../tree/barkCut';
 import type { TreeSkeleton } from '../tree/types';
 import type { TreeChange } from './treeAttachment';
 import type {
@@ -185,6 +186,15 @@ export class SceneObjectManager {
     for (const inst of this.instances) {
       if (inst.id !== this.pausedId) inst.update?.(dt, elapsed, this.ctx);
     }
+  }
+
+  /** Löcher für Türen und Fenster; sie folgen dem Objekt auch, während es verschoben wird */
+  public getOpenings(): BarkOpening[] {
+    return this.instances.flatMap(({ object3D, opening }) => {
+      if (!opening) return [];
+      object3D.updateWorldMatrix(true, false);
+      return [{ ...opening, matrix: object3D.matrixWorld }];
+    });
   }
 
   public getCount(): number {

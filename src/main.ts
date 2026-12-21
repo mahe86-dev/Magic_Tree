@@ -200,6 +200,7 @@ function bootstrap(): void {
   const registry = createDefaultObjectRegistry();
   const objectManager = new SceneObjectManager(sceneManager.scene, registry, {
     getSkeleton: () => currentTree?.skeleton ?? null,
+    getBark: () => currentTree?.barkGeometry ?? null,
     wind,
     isNight: () => skySystem.isNightLike(),
     snowUniform,
@@ -533,9 +534,13 @@ function bootstrap(): void {
   };
 
   /** Das Bild des geöffneten Baums veraltet mit jeder Änderung; gebraucht wird es erst, wenn man ihn verlässt. */
+  /** Türen und Fenster sitzen in der Rinde statt davor */
+  const cutOpenings = (): void => currentTree?.cutOpenings(objectManager.getOpenings());
+
   const updatePortrait = (): void => {
     if (!library.activeId || hasXRayFoliage()) return;
     settleSeason();
+    cutOpenings();
     library.setActiveImage(sceneManager.capturePortrait(PORTRAIT_SIZE));
   };
 
@@ -1503,6 +1508,7 @@ function bootstrap(): void {
     currentTree?.update(dt);
     shedLeaves.update(dt, wind, snowUniform.value);
     objectManager.update(dt, wind.elapsed);
+    cutOpenings();
     audioEngine.update(dt, wind.elapsed);
     sceneManager.update(dt);
     sceneManager.render();

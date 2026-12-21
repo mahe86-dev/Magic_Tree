@@ -9,6 +9,7 @@ import type {
   SurfaceHit,
   VolumeZoneHit
 } from '../editor/ProjectionMapper';
+import type { BarkOpening } from '../tree/barkCut';
 import type { PerchPoint, TreeSkeleton } from '../tree/types';
 import type { SurfaceSpot, TreeChange } from './treeAttachment';
 
@@ -43,6 +44,8 @@ export interface PlacementPayload {
 
 export interface ObjectSceneContext {
   getSkeleton: () => TreeSkeleton | null;
+  /** Form der Rinde ohne ausgeschnittene Öffnungen, in Weltkoordinaten */
+  getBark?: () => THREE.BufferGeometry | null;
   wind: WindSystem;
   isNight: () => boolean;
   snowUniform?: SnowUniform;
@@ -62,6 +65,8 @@ export interface PlacedObjectInstance {
   /** Serialisierbare Daten für Speichern/Laden */
   data: Record<string, unknown>;
   update?(dt: number, elapsed: number, ctx: ObjectSceneContext): void;
+  /** Hier braucht das Objekt ein Loch in der Rinde */
+  opening?: Omit<BarkOpening, 'matrix'>;
   /** Stellen, an denen man das Objekt antippen kann, wenn es aus mehreren Tieren besteht */
   getTouchPoints?(): THREE.Vector3[];
   onTreeChanged?(skeleton: TreeSkeleton): void;

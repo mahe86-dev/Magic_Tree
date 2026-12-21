@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { BarkOpening } from './barkCut';
 
 export type TreeSpeciesId = 'oak' | 'willow' | 'pine' | 'birch';
 export type FoliageStyle = 'abstract' | 'realistic';
@@ -58,6 +59,8 @@ export interface TreeSkeleton {
 export interface GeneratedTree {
   group: THREE.Group;
   barkMesh: THREE.Mesh;
+  /** Die Rinde ohne ausgeschnittene Öffnungen */
+  barkGeometry: THREE.BufferGeometry;
   foliageMeshes: THREE.Object3D[];
   skeleton: TreeSkeleton;
   /** Stellen in der Krone, von denen Blätter und Blüten herabfallen können */
@@ -67,5 +70,7 @@ export interface GeneratedTree {
   setSeason(season: Season, animate: boolean): void;
   update(dt: number): void;
   updateSnowVisibility?(snowAmount: number): void;
+  /** Schneidet Platz für Türen und Fenster in Rinde und Schneedecke; ohne Änderung geschieht nichts */
+  cutOpenings(openings: readonly BarkOpening[]): void;
   dispose(): void;
 }

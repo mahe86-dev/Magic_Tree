@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyTopSnowShader, type SnowUniform } from '../../environment/snowShader';
+import { BarkRelief } from '../../tree/barkCut';
 import { SPECIES_CONFIGS } from '../../tree/species';
 import { createRng, noise2D, randRange } from '../../utils/rng';
 import { blend, ModelBuilder, type Coat } from '../modelParts';
 import { readScale } from '../objectPose';
 import { toSurfaceSpot, type SurfaceSpot } from '../treeAttachment';
-import { findTrunkPlace, FRAME_SIZE, isThinTwig, measureBark, type TrunkMount, type TrunkPlace } from '../trunkFit';
+import { findTrunkPlace, FRAME_SIZE, isThinTwig, type TrunkMount, type TrunkPlace } from '../trunkFit';
 import type { ObjectSceneContext, PlacedObjectInstance, SceneObjectPlugin } from '../types';
 
 type Rng = () => number;
@@ -29,11 +30,9 @@ export interface GnomeModel {
 /** Alles, was ein Bauteil über seinen Platz wissen muss. Längen sind Vielfache der Öffnung. */
 export interface GnomeSite {
   rng: Rng;
-  /** Bis hierhin reicht die Einfassung in den Stamm hinein */
-  back: number;
-  /** Hier liegt die Rinde hinter der Mitte: Neben Wurzeln steht die Öffnung weiter vor */
-  wall: number;
-  /** So breit läuft die Rinde rund um die Einfassung am Stamm aus */
+  /** Wie weit die Rinde an dieser Stelle vor (+) oder hinter (−) der Öffnung liegt */
+  barkAt: (x: number, y: number) => number;
+  /** Bis hierhin läuft der Rindenwulst rund um die Einfassung aus */
   rim: number;
   bark: { base: number; dark: number; accent: number };
   /** Höhe des Waldbodens vor dem Stamm; ohne Boden in der Nähe `null` */
@@ -52,8 +51,15 @@ const DAY_GLOW = 0.3;
 const NIGHT_GLOW = 1.25;
 /** Vorderkante der Einfassung vor der Rinde */
 export const FRAME_FRONT = 0.32;
+/** Innenseite des Rindenwulstes, dicht um die Holzklötze herum */
+const LINING = 1.2;
+/** So weit hinter der mittleren Rindenhöhe sitzt die Öffnung, damit die Einfassung kaum vorsteht */
+const SINK = 0.26;
 /** Schwebt die Einfassung höher als so viele Meter über dem Boden, gibt es keine Trittsteine mehr */
 const MAX_STEP_GAP = 0.1;
+
+/** Alles, was weiter vor der Mitte liegt, ist ein eigener Ast und bleibt stehen */
+const MAX_COVER = 1.6;
 
 const TAU = Math.PI * 2;
 
@@ -69,50 +75,77 @@ function createRing(profile: Array<[radius: number, z: number]>, segments: numbe
   ).rotateX(Math.PI / 2);
 }
 
-/** Runde Einfassung aus Holzklötzen, die aus der Rinde herauswächst */
+/**
+ * Runde Einfassung aus Holzklötzen und der Rindenwulst, mit dem der Baum sie umwachsen hat.
+ * Der Wulst folgt der Rinde und verdeckt die Kante, an der sie ausgeschnitten ist.
+ */
 export function addRoundFrame(builder: ModelBuilder, site: GnomeSite, wood: number): void {
-  const { rng, back, wall, rim, bark } = site;
+  const { rng, barkAt, rim, bark } = site;
   const front = FRAME_FRONT;
   const offset = rng() * 50;
+  const segments = 56;
   /** Rindenfurchen laufen von der Einfassung zum Stamm: 0 = Grat, 1 = tiefe Furche */
-  const getFurrow = (x: number, y: number, z: number): number => {
-    const around = Math.atan2(y, x) * 4.6 + offset;
-    return THREE.MathUtils.smoothstep(noise2D(around + noise2D(z * 2.2, offset) * 0.7, z * 0.8), 0.25, 0.75);
+  const getFurrow = (x: number, y: number): number => {
+    const r = Math.hypot(x, y);
+    const knot = noise2D((x / r) * 4.2 + offset, (y / r) * 4.2 + r * 0.9);
+    return THREE.MathUtils.smoothstep(knot, 0.25, 0.75);
   };
-  // Von hinten nach vorn; die Reihen 2 bis 7 bekommen ihre Trichterform weiter unten
-  const flare = Array.from({ length: 6 }, (_, i) => 1 - i / 5);
-  const profile: Array<[number, number]> = [
-    [0, back],
-    [rim, back],
-    ...flare.map((): [number, number] => [1.23, 0]),
-    [1.17, front - 0.09],
-    [1.1, front - 0.05],
-    [1.0, front - 0.05],
+  /** Rindenhöhe auf einem Kreis; `pick` entscheidet bei Sprüngen, z. B. neben einer Wurzel */
+  const measureRing = (r: number, pick: (...heights: number[]) => number): number[] => {
+    const heights = Array.from({ length: segments }, (_, i) => {
+      const angle = (i / segments) * TAU;
+      return barkAt(Math.sin(angle) * r, -Math.cos(angle) * r);
+    });
+    const at = (list: number[], i: number): number => list[(i + segments) % segments];
+    const picked = heights.map((_, i) => pick(at(heights, i - 1), heights[i], at(heights, i + 1)));
+    return picked.map((h, i) => (at(picked, i - 1) + h * 2 + at(picked, i + 1)) / 4);
+  };
+  const inner = measureRing(1.21, Math.max);
+  const crest = measureRing(1.29, Math.max);
+  const slope = measureRing(THREE.MathUtils.lerp(1.29, rim, 0.45), Math.max);
+  const foot = measureRing(rim, Math.min);
+
+  // Von außen nach innen; die Höhen der ersten sechs Reihen richten sich nach der Rinde
+  const profile: Array<[radius: number, z: number]> = [
+    [rim, 0],
+    [rim, 0],
+    [THREE.MathUtils.lerp(1.29, rim, 0.45), 0],
+    [1.29, 0],
+    [LINING, 0],
+    [LINING - 0.01, front - 0.14],
+    [1.1, front - 0.06],
+    [1.0, front - 0.06],
     [0.985, 0.02]
   ];
-  const collar = createRing(profile, 56);
+  const collar = createRing(profile, segments);
   const points = collar.attributes.position;
   for (let i = 0; i < points.count; i++) {
     const row = i % profile.length;
-    if (row === 0 || row > flare.length + 1) continue;
-    const angle = Math.atan2(points.getY(i), points.getX(i));
-    const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-    // Seitlich weicht der runde Stamm zurück, oben läuft die Rinde wie eine Augenbraue in ihm aus
-    const depth = THREE.MathUtils.lerp(Math.max(wall - 0.25, back), back, cos * cos);
-    const widest = rim + Math.max(sin, 0) ** 2 * 0.3;
-    const share = row === 1 ? 1 : flare[row - 2];
-    const z = row === 1 ? back : THREE.MathUtils.lerp(front * 0.35, depth, share);
-    const knot = (noise2D(cos * 3.1 + offset, sin * 3.1) - 0.5) * 0.15;
-    const relief = (0.5 - getFurrow(cos, sin, z)) * 0.075 * (0.4 + share);
-    const r = THREE.MathUtils.lerp(1.23, widest, share ** 1.6) * (1 + knot + relief);
-    points.setXYZ(i, cos * r, sin * r, z);
+    if (row > 4) continue;
+    const [x, y] = [points.getX(i), points.getY(i)];
+    const k = Math.floor(i / profile.length) % segments;
+    const lip = Math.max(crest[k] + 0.05, front - 0.07);
+    const buried = foot[k] - 0.14;
+    const relief = (0.5 - getFurrow(x, y)) * 0.07;
+    const z = [
+      buried - 0.3,
+      buried,
+      Math.max(slope[k] + 0.02, THREE.MathUtils.lerp(buried, lip, 0.62)) + relief,
+      lip + relief * 0.7,
+      Math.max(inner[k] + 0.02, front - 0.1)
+    ][row];
+    // Knorrig statt gedrechselt; innen liegt der Rand genau an der Einfassung an, außen steckt er im Stamm
+    const bump = row < 2 || row === 4 ? 1 : 1 + noise2D((x / rim) * 3 + offset, (y / rim) * 3) * 0.07;
+    points.setXYZ(i, x * bump, y * bump, z);
   }
   collar.computeVertexNormals();
   builder.add(collar, (x, y, z, target) => {
-    if (Math.hypot(x, y) < 1.13) return target.setHex(0x3a2416);
+    const r = Math.hypot(x, y);
+    // Schnittfläche im Holz: außen hell, zur Einfassung hin im Schatten
+    if (r < LINING + 0.005) return blend(target.setHex(0x3a2416), 0x86603a, (z - front) * 1.6);
     const patch = noise2D(x * 2.6 - offset, y * 2.6 + z);
     blend(target.setHex(bark.base), bark.accent, THREE.MathUtils.smoothstep(patch, 0.4, 0.8) * 0.8);
-    return blend(target, bark.dark, getFurrow(x, y, z) * 0.6);
+    return blend(target, bark.dark, getFurrow(x, y) * 0.6);
   });
 
   const blocks = 14;
@@ -241,22 +274,38 @@ function buildInstance(
   };
   const point = new THREE.Vector3(spot.x, spot.y, spot.z);
   const facing = new THREE.Vector3(spot.nx, 0, spot.nz).normalize();
-  const { front, back } = skeleton
-    ? measureBark({ point, facing, radius, limbRadius }, skeleton)
-    : { front: 0, back: -radius * 0.3 };
-  // Nach einem Baumwechsel kann ein Ast davor liegen; so weit hinaus soll die Einfassung nicht ragen
-  const bulge = Math.min(front, radius * 0.6);
-  const { barkBaseColor, barkDarkColor, barkAccentColor } = SPECIES_CONFIGS[skeleton?.species ?? 'oak'];
+  const group = new THREE.Group();
+  group.name = id;
+  group.position.copy(point);
+  group.rotation.y = Math.atan2(facing.x, facing.z);
+  group.scale.setScalar(radius);
+  group.updateMatrixWorld();
 
+  const limb = limbRadius / radius;
+  // Neben einem schmalen Ast endet der Wulst kurz vor dessen Mitte
+  const deepest = -limb * 0.7;
+  const bark = ctx.getBark?.();
+  const relief = bark && new BarkRelief(bark, group.matrixWorld.clone().invert(), 1.8, deepest, MAX_COVER);
+  const getHeight = (x: number, y: number): number => (relief ? (relief.getHeight(x, y) ?? deepest) : 0);
+  const sampleRing = (r: number): number[] =>
+    Array.from({ length: 32 }, (_, i) => getHeight(Math.sin((i / 32) * TAU) * r, Math.cos((i / 32) * TAU) * r));
+  const edge = sampleRing(LINING);
+  // Mal steht die Rinde vor, mal weicht sie zurück: Die Öffnung sitzt dazwischen
+  const mean = edge.reduce((sum, height) => sum + height, 0) / edge.length;
+  const plane = THREE.MathUtils.clamp(mean - SINK, -0.58, 0.25);
+  const origin = point.clone().addScaledVector(facing, plane * radius);
+  group.position.copy(origin);
+  const barkAt = (x: number, y: number): number => getHeight(x, y) - plane;
+  const highest = Math.max(...edge, ...[0, 0.35, 0.7, 1].flatMap(sampleRing)) - plane;
+
+  const { barkBaseColor, barkDarkColor, barkAccentColor } = SPECIES_CONFIGS[skeleton?.species ?? 'oak'];
   const { getGroundHeight } = ctx;
   const heightBelow = getGroundHeight && point.y - getGroundHeight(point.x + facing.x * 0.3, point.z + facing.z * 0.3);
   const isNearGround = heightBelow !== undefined && heightBelow < radius * FRAME_SIZE + MAX_STEP_GAP;
-  const origin = point.clone().addScaledVector(facing, bulge);
   const model = part.build({
     rng,
-    back: (back - bulge - 0.12) / radius,
-    wall: -bulge / radius,
-    rim: THREE.MathUtils.clamp((limbRadius / radius) * 0.84, 1.3, 1.7),
+    barkAt,
+    rim: THREE.MathUtils.clamp(limb * 0.85, 1.38, 1.5),
     bark: { base: hexOf(barkBaseColor), dark: hexOf(barkDarkColor), accent: hexOf(barkAccentColor) },
     groundAt: isNearGround
       ? (x, z) => {
@@ -279,11 +328,6 @@ function buildInstance(
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  const group = new THREE.Group();
-  group.name = id;
-  group.position.copy(origin);
-  group.rotation.y = Math.atan2(facing.x, facing.z);
-  group.scale.setScalar(radius);
   group.add(mesh);
 
   const phase = rng() * TAU;
@@ -295,6 +339,8 @@ function buildInstance(
     object3D: group,
     anchorPosition: point,
     data,
+    // Etwas größer als die Einfassung; den Spalt deckt der Rindenwulst ab
+    opening: { radius: LINING + 0.02, back: -0.06, front: Math.max(FRAME_FRONT, highest) + 0.12 },
     update(dt, elapsed, { isNight, snowUniform }) {
       light = THREE.MathUtils.damp(light, isNight() ? NIGHT_GLOW : DAY_GLOW, 2.5, dt);
       // Flackert leicht wie eine Kerze
