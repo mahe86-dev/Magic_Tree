@@ -1045,6 +1045,7 @@ function bootstrap(): void {
 
   // HUD-Controller anbinden
   const hud = new HudController(hudRoot, registry, {
+    onCenterView: () => sceneManager.centerView(),
     onToggleMode(mode) {
       terrainEditor.finish();
       state.setMode(mode);
@@ -1511,6 +1512,7 @@ function bootstrap(): void {
     cutOpenings();
     audioEngine.update(dt, wind.elapsed);
     sceneManager.update(dt);
+    hud.setViewShifted(sceneManager.isViewShifted());
     sceneManager.render();
     editOverlay.render();
     objectToolbar.place(objectEditor.getMark(), objectEditor.isDragging());

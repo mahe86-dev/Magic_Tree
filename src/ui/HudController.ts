@@ -20,6 +20,7 @@ import { createButton } from './modal';
 
 export interface HudActions {
   onToggleMode: (mode: 'view' | 'edit') => void;
+  onCenterView: () => void;
   onOpenGallery: () => void;
   onSelectEditTab: (tab: EditTab) => void;
   onUndo: () => void;
@@ -165,6 +166,8 @@ export class HudController {
   private lastState: AppStateSnapshot | null = null;
 
   private renderedKey = '';
+  private centerBtn: HTMLButtonElement | null = null;
+  private viewShifted = false;
   /** Tragen Regler-Werte in die aktuell sichtbaren Elemente ein */
   private liveUpdaters: Array<(state: AppStateSnapshot) => void> = [];
   /** Scroll-Positionen der Werkzeugleisten, damit sie beim Neuaufbau nicht an den Anfang springen */
@@ -217,6 +220,13 @@ export class HudController {
 
   public dismissToast(): void {
     this.toastEl.classList.remove('visible');
+  }
+
+  /** Der Knopf zurück zur Baummitte ist nur da, wenn er gebraucht wird. Wird in jedem Bild aufgerufen. */
+  public setViewShifted(isShifted: boolean): void {
+    if (isShifted === this.viewShifted) return;
+    this.viewShifted = isShifted;
+    this.centerBtn?.classList.toggle('visible', isShifted);
   }
 
   public render(state: AppStateSnapshot): void {
@@ -485,7 +495,18 @@ export class HudController {
       'primary cta-edit-btn',
       () => this.actions.onToggleMode('edit')
     );
-    bottomBar.appendChild(editBtn);
+    const editWrap = document.createElement('div');
+    editWrap.className = 'cta-edit-wrap';
+    editWrap.appendChild(editBtn);
+    this.centerBtn = this.createBtn(
+      '🎯',
+      'icon-only center-view-btn',
+      () => this.actions.onCenterView(),
+      'Kamera zurück zur Baummitte'
+    );
+    this.centerBtn.classList.toggle('visible', this.viewShifted);
+    editWrap.appendChild(this.centerBtn);
+    bottomBar.appendChild(editWrap);
     this.root.appendChild(bottomBar);
   }
 

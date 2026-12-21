@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { FrameGovernor } from './FrameGovernor';
+import { PanGate } from './PanGate';
 import { PostProcessing } from './PostProcessing';
+import { getCenteredPosition, getMinDistance, isViewShifted, limitView, TREE_CENTER } from './viewLimits';
 
 export interface CameraTargetState {
   position: THREE.Vector3;
@@ -16,6 +18,11 @@ export type EditView = 'tree' | 'trunk' | 'sky' | 'landscape' | 'terrain';
 const PORTRAIT_POSITION = new THREE.Vector3(2.6, 5, 17);
 const PORTRAIT_TARGET = new THREE.Vector3(0, 4.1, 0);
 const PORTRAIT_FOV = 38;
+
+const VIEW_FOV = 45;
+const START_POSITION = new THREE.Vector3(3.5, 5.4, 16.5);
+/** Aus dieser Entfernung ist der ganze Baum zu sehen */
+const START_DISTANCE = START_POSITION.distanceTo(TREE_CENTER);
 
 /**
  * Verwaltet WebGL-Renderer, Szene, Kamera, OrbitControls sowie die weiche
@@ -35,11 +42,12 @@ export class SceneManager {
   private transitionActive = false;
   private desiredPos = new THREE.Vector3(0, 5.2, 16.5);
   private desiredTarget = new THREE.Vector3(0, 4.3, 0);
-  private desiredFov = 45;
+  private desiredFov = VIEW_FOV;
 
-  private savedViewPos = new THREE.Vector3(3.5, 5.4, 16.5);
-  private savedViewTarget = new THREE.Vector3(0, 4.2, 0);
-  private getGroundHeight: ((x: number, z: number) => number) | null = null;
+  private savedViewPos = START_POSITION.clone();
+  private savedViewTarget = TREE_CENTER.clone();
+  private getGroundHeight: (x: number, z: number) => number = () => -0.4;
+  private readonly panGate = new PanGate();
 
   private readonly maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   private readonly frameGovernor = new FrameGovernor(() => this.resize());
@@ -55,7 +63,7 @@ export class SceneManager {
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
 
-    this.camera = new THREE.PerspectiveCamera(45, width / Math.max(1, height), 0.1, 320);
+    this.camera = new THREE.PerspectiveCamera(VIEW_FOV, width / Math.max(1, height), 0.1, 320);
     this.camera.position.copy(this.savedViewPos);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -76,15 +84,71 @@ export class SceneManager {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.target.copy(this.savedViewTarget);
-    this.controls.minDistance = 6.5;
+    this.controls.minDistance = getMinDistance(this.savedViewPos, this.savedViewTarget);
     this.controls.maxDistance = 38;
     // Tiefe Froschperspektive zulassen (Blick hoch in Baumkrone & Wolken); Bodengrenze wird dynamisch geklemmt
     this.controls.maxPolarAngle = Math.PI * 0.68;
     this.controls.minPolarAngle = 0.15;
-    this.controls.enablePan = false;
     this.controls.update();
+    this.bindPanning();
 
     this.postProcessing = new PostProcessing(this.renderer, width, height);
+  }
+
+  /** Verschieben mit zwei Fingern oder der rechten Maustaste */
+  private bindPanning(): void {
+    // Solange die Finger nur zoomen, ist die Geschwindigkeit 0. Abschalten ginge nicht: Beim
+    // Einschalten mitten in der Geste würde die Kamera springen.
+    const applyGate = (e: PointerEvent): void => {
+      this.controls.panSpeed = e.pointerType !== 'touch' || this.panGate.isPanning ? 1 : 0;
+    };
+    const { canvas, panGate } = this;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') panGate.down(e.pointerId, e.clientX, e.clientY);
+      applyGate(e);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      panGate.move(e.pointerId, e.clientX, e.clientY);
+      applyGate(e);
+    });
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      canvas.addEventListener(type, (e) => panGate.up(e.pointerId));
+    }
+
+    // Endet das Schieben über einem Knopf, öffnete sich dort sonst das Menü des Browsers
+    let startedOnCanvas = false;
+    window.addEventListener('pointerdown', (e) => (startedOnCanvas = e.target === canvas), true);
+    window.addEventListener('contextmenu', (e) => {
+      if (startedOnCanvas) e.preventDefault();
+    });
+  }
+
+  /** Hat man die Kamera von der Baummitte weggeschoben? */
+  public isViewShifted(): boolean {
+    return !this.isEditCamera && isViewShifted(this.transitionActive ? this.desiredTarget : this.controls.target);
+  }
+
+  /** Gleitet zurück zur Baummitte; die Blickrichtung bleibt */
+  public centerView(): void {
+    if (this.isEditCamera) return;
+    this.stopMotion();
+    this.controls.enabled = false;
+    this.desiredPos.copy(getCenteredPosition(this.camera.position, this.controls.target, START_DISTANCE));
+    this.desiredTarget.copy(TREE_CENTER);
+    limitView(this.desiredPos, this.desiredTarget, this.getGroundHeight);
+    this.desiredFov = VIEW_FOV;
+    this.transitionActive = true;
+  }
+
+  /** Beendet das Nachgleiten der Steuerung, sonst liefe es nach einer Überblendung weiter */
+  private stopMotion(): void {
+    const position = this.camera.position.clone();
+    const target = this.controls.target.clone();
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = true;
+    this.camera.position.copy(position);
+    this.controls.target.copy(target);
   }
 
   public setGroundHeightProvider(fn: (x: number, z: number) => number): void {
@@ -93,8 +157,10 @@ export class SceneManager {
 
   public enterEditMode(angleDeg: number, view: EditView): void {
     if (!this.isEditCamera) {
-      this.savedViewPos.copy(this.camera.position);
-      this.savedViewTarget.copy(this.controls.target);
+      this.stopMotion();
+      // Mitten in einer Überblendung zählt deren Ziel, nicht der Zwischenstand
+      this.savedViewPos.copy(this.transitionActive ? this.desiredPos : this.camera.position);
+      this.savedViewTarget.copy(this.transitionActive ? this.desiredTarget : this.controls.target);
     }
     this.isEditCamera = true;
     this.controls.enabled = false;
@@ -172,7 +238,7 @@ export class SceneManager {
     this.isEditCamera = false;
     this.desiredPos.copy(this.savedViewPos);
     this.desiredTarget.copy(this.savedViewTarget);
-    this.desiredFov = 45;
+    this.desiredFov = VIEW_FOV;
     this.transitionActive = true;
   }
 
@@ -231,14 +297,9 @@ export class SceneManager {
         }
       }
     } else if (!this.isEditCamera) {
+      this.controls.minDistance = getMinDistance(this.camera.position, this.controls.target);
       this.controls.update();
-      // Kamera sanft knapp über dem Boden halten, damit sie nie ins Gelände eintaucht
-      const groundY = this.getGroundHeight
-        ? this.getGroundHeight(this.camera.position.x, this.camera.position.z)
-        : -0.4;
-      const minCamY = groundY + 0.58;
-      if (this.camera.position.y < minCamY) {
-        this.camera.position.y = minCamY;
+      if (limitView(this.camera.position, this.controls.target, this.getGroundHeight)) {
         this.camera.lookAt(this.controls.target);
       }
     } else {

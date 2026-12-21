@@ -314,6 +314,36 @@ body,
   min-height: 48px;
 }
 
+.cta-edit-wrap {
+  position: relative;
+}
+
+/* Hängt neben dem Edit-Knopf, damit dieser beim Ein- und Ausblenden in der Mitte bleibt */
+.center-view-btn {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 8px);
+  width: 46px;
+  height: 46px;
+  min-width: 0;
+  padding: 0;
+  font-size: 1.15rem;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-50%) scale(0.8);
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+}
+
+.center-view-btn.visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%);
+}
+
+.center-view-btn.visible:active {
+  transform: translateY(-50%) scale(0.94);
+}
+
 /* Edit-Mode Top Tabs */
 .edit-top-bar {
   align-items: center;
