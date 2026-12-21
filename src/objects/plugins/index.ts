@@ -1,5 +1,7 @@
 import { ObjectRegistry } from '../ObjectRegistry';
 import { BadgerPlugin } from './BadgerPlugin';
+import { BeaverLodgePlugin } from './BeaverLodgePlugin';
+import { BeaverPlugin } from './BeaverPlugin';
 import { DoePlugin, FawnPlugin, StagPlugin } from './DeerPlugins';
 import { DragonflyPlugin } from './DragonflyPlugin';
 import { DuckPlugin } from './DuckPlugin';
@@ -55,6 +57,8 @@ export function createDefaultObjectRegistry(): ObjectRegistry {
   registry.register(StagPlugin);
   // Am und im Wasser
   registry.register(DuckPlugin);
+  registry.register(BeaverPlugin);
+  registry.register(BeaverLodgePlugin);
   registry.register(FrogPlugin);
   registry.register(FishPlugin);
   registry.register(DragonflyPlugin);

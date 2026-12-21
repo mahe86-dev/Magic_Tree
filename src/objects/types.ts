@@ -24,6 +24,9 @@ export type PlacementMode =
 /** Wo das Werkzeug „Bewegen“ ein Objekt hinsetzen darf; 'fixed' = fest verwachsen, nur entfernbar */
 export type ObjectMovement = 'ground' | 'branch' | 'bark' | 'air' | 'fixed';
 
+/** Einmaliges Geräusch, das zu einer Bewegung gehört: Platscher, Schlag mit der Biberkelle, Nagen */
+export type MovementSound = 'splash' | 'slap' | 'gnaw';
+
 export type ObjectCategory = 'animals' | 'water' | 'mushrooms' | 'plants' | 'stones' | 'magic';
 
 /**
@@ -51,8 +54,7 @@ export interface ObjectSceneContext {
   snowUniform?: SnowUniform;
   getGroundHeight?: (x: number, z: number) => number;
   water?: SceneWater;
-  /** Einmaliges Geräusch, das zu einer Bewegung gehört */
-  playSound?: (id: 'splash') => void;
+  playSound?: (id: MovementSound) => void;
 }
 
 export interface PlacedObjectInstance {

@@ -5,7 +5,7 @@ import { projectWorldToScreen } from '../src/editor/ProjectionMapper';
 import { WATER_LEVEL } from '../src/environment/WaterMap';
 import { GroundFollower, settleInPlace } from '../src/objects/groundFollow';
 import { readPose } from '../src/objects/objectPose';
-import { getFloatingObstacles } from '../src/objects/swimming';
+import { getFloatingObstacles, getLodges } from '../src/objects/swimming';
 import type { PlacedObjectInstance } from '../src/objects/types';
 import { createEditor, createScene, paint, registry, tree } from './groundScene';
 
@@ -34,6 +34,7 @@ function createLake() {
         .map(({ data }) => ({ ...(data as { x: number; z: number; radiusX: number; radiusZ: number }), rotY: 0 }))
     );
     ground.setFloatingObstacles(getFloatingObstacles(objects.getAll()));
+    ground.setLodges(getLodges(objects.getAll()));
   };
   const run = (seconds: number, check?: () => void) => {
     const dt = 1 / 20;
@@ -286,6 +287,172 @@ describe('Wassertiere und Wasserpflanzen', () => {
     });
     expect(splashes).toBeGreaterThan(3);
     expect(splashes).toBeLessThan(16);
+  });
+});
+
+describe('Biber und Biberburg', () => {
+  const getBody = (inst: PlacedObjectInstance) =>
+    inst.object3D.children.find((c): c is THREE.Group => c instanceof THREE.Group)!;
+  /** Unterkante und Größe, genau gemessen: Der Rumpf ist schräg, sein Kasten wäre zu groß */
+  const measure = (inst: PlacedObjectInstance) => {
+    inst.object3D.updateWorldMatrix(true, true);
+    const { min, max } = new THREE.Box3().setFromObject(getBody(inst), true);
+    return { bottom: min.y, height: max.y - min.y };
+  };
+  const listen = (objects: unknown) => {
+    const sounds: string[] = [];
+    (objects as { ctx: { playSound: (id: string) => void } }).ctx.playSound = (id) => sounds.push(id);
+    return sounds;
+  };
+  const getGap = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+  it('der Biber zieht in seine Burg ein und aus und bleibt sonst im freien Wasser', () => {
+    const { ground, objects, draw, run, updateObstacles } = createLake();
+    const lodge = draw('beaver-lodge', [[LAKE.x + 1.5, LAKE.z - 1]]);
+    updateObstacles();
+    const { x, z, radius, heading } = getLodges(objects.getAll())[0];
+    const beaver = draw('beaver', [[LAKE.x - 1.8, LAKE.z + 1]], 3);
+    const saved = JSON.stringify(objects.serialize());
+    let visits = 0;
+    let wasInside = false;
+    let way = 0;
+    let last = worldOf(beaver.object3D);
+    run(600, () => {
+      const here = worldOf(beaver.object3D);
+      way += getGap(here, last);
+      last = here;
+      const isInside = !getBody(beaver).visible;
+      if (isInside && !wasInside) visits++;
+      wasInside = isInside;
+      if (isInside) expect(getGap(here, { x, z })).toBeLessThan(0.05);
+      else if (ground.getSwimRoom(here.x, here.z, false) < 0.3) {
+        // Zu nah an der Burg ist er nur auf dem geraden Weg durch den Eingang
+        const aside = (here.x - x) * Math.cos(heading) - (here.z - z) * Math.sin(heading);
+        expect(Math.abs(aside)).toBeLessThan(0.45);
+        expect(getGap(here, { x, z })).toBeLessThan(radius + 0.7);
+      }
+    });
+    expect(visits).toBeGreaterThan(4);
+    expect(way).toBeGreaterThan(30);
+    expect(JSON.stringify(objects.serialize())).toBe(saved);
+
+    // Verschwindet die Burg, während er drin ist, taucht er wieder auf
+    for (let i = 0; i < 400 && getBody(beaver).visible; i++) run(0.5);
+    expect(getBody(beaver).visible).toBe(false);
+    objects.removeById(lodge.id);
+    updateObstacles();
+    run(0.1);
+    expect(getBody(beaver).visible).toBe(true);
+    run(120, () => expect(getBody(beaver).visible).toBe(true));
+  });
+
+  it('taucht im tiefen Wasser mit einem Klatschen ab, ohne in den Grund zu geraten; im flachen bleibt er oben', () => {
+    const { ground, objects, draw, run } = createLake();
+    paint(ground, 'lake', 0.9, [[-8, 9]]);
+    const sounds = listen(objects);
+    const shallow = draw('beaver', [[-8, 9]], 5);
+    run(200, () => expect(getBody(shallow).position.y).toBeCloseTo(0, 5));
+    expect(sounds).toEqual([]);
+
+    const diver = draw('beaver', [[LAKE.x, LAKE.z]], 5);
+    let deepest = 0;
+    run(300, () => {
+      const { y } = getBody(diver).position;
+      deepest = Math.min(deepest, y);
+      const { x, z } = diver.object3D.position;
+      expect(WATER_LEVEL + y - 0.2).toBeGreaterThan(ground.getHeightAt(x, z) - 0.12);
+    });
+    expect(deepest).toBeLessThan(-0.35);
+    expect(sounds.length).toBeGreaterThan(3);
+    expect(new Set(sounds)).toEqual(new Set(['slap']));
+  });
+
+  it('sitzt an Land aufrecht auf dem Boden und nagt, im Winter auch auf dem Eis', () => {
+    const { ground, objects, draw, run, snow } = createLake();
+    const sounds = listen(objects);
+    const ashore = draw('beaver', [[LAKE.x, LAKE.z + 8]]);
+    const swimming = draw('beaver', [[LAKE.x, LAKE.z]], 4);
+    const place = worldOf(ashore.object3D);
+    run(30);
+    expect(worldOf(ashore.object3D)).toEqual(place);
+    expect(place.y).toBeCloseTo(ground.getHeightAt(place.x, place.z), 0);
+    expect(measure(ashore).bottom).toBeCloseTo(place.y, 1);
+    expect(measure(ashore).height).toBeGreaterThan(0.55);
+    expect(new Set(sounds)).toContain('gnaw');
+
+    snow.value = 1;
+    run(6);
+    const onIce = worldOf(swimming.object3D);
+    expect(measure(swimming).height).toBeGreaterThan(0.55);
+    expect(measure(swimming).bottom).toBeCloseTo(WATER_LEVEL, 1);
+    run(30);
+    expect(worldOf(swimming.object3D)).toEqual(onIce);
+  });
+
+  it('wird sein See trockengelegt, sitzt er danach dort an Land', () => {
+    const { ground, objects, draw, run } = createLake();
+    const { id } = draw('beaver', [[LAKE.x, LAKE.z]], 4);
+    run(40);
+    const follower = new GroundFollower(objects, ground, ground.snapshotShape());
+    paint(ground, 'drain', 4.4, [[LAKE.x - 1.5, LAKE.z], [LAKE.x + 1.5, LAKE.z]]);
+    follower.preview();
+    expect(follower.apply()).toEqual([]);
+    const beaver = objects.getById(id)!;
+    expect(beaver.data).toMatchObject({ x: LAKE.x, z: LAKE.z });
+    expect(Number(beaver.data.y)).toBeCloseTo(ground.getHeightAt(LAKE.x, LAKE.z), 1);
+    run(20);
+    expect(getGap(beaver.object3D.position, LAKE)).toBeLessThan(1e-6);
+    expect(measure(beaver).bottom).toBeCloseTo(beaver.object3D.position.y, 1);
+  });
+
+  it('ein Biber, der gerade dort schwimmt, wo jetzt Land ist, fängt an seinem Platz neu an', () => {
+    const { ground, objects, draw, run } = createLake();
+    const { id } = draw('beaver', [[LAKE.x, LAKE.z]], 11);
+    const beaver = () => objects.getById(id)!.object3D.position;
+    for (let i = 0; i < 600 && getGap(beaver(), LAKE) < 2.2; i++) run(0.5);
+    const { x, z } = beaver().clone();
+    expect(getGap({ x, z }, LAKE)).toBeGreaterThan(2.1);
+    const follower = new GroundFollower(objects, ground, ground.snapshotShape());
+    paint(ground, 'drain', 1, [[x, z]]);
+    expect(ground.isWater(x, z)).toBe(false);
+    follower.apply();
+    expect(getGap(beaver(), LAKE)).toBeLessThan(1e-6);
+  });
+
+  it('der Eingang der Burg zeigt aufs Wasser, auch dicht am Ufer', () => {
+    const { ground, objects, draw } = createLake();
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      const [x, z] = [LAKE.x + Math.sin(angle) * 2.6, LAKE.z + Math.cos(angle) * 2.4];
+      const { id } = draw('beaver-lodge', [[x, z]], i);
+      const { radius, heading } = getLodges(objects.getAll())[0];
+      const reach = radius + 0.6;
+      expect(ground.getShoreDistance(x + Math.sin(heading) * reach, z + Math.cos(heading) * reach)).toBeGreaterThan(0.4);
+      objects.removeById(id);
+    }
+  });
+
+  it('ein längerer Strich baut eine größere Burg, und niemand schwimmt durch sie hindurch', () => {
+    const { ground, objects, draw, run, updateObstacles } = createLake();
+    const small = draw('beaver-lodge', [[LAKE.x, LAKE.z]]);
+    expect(small.data.scale).toBeUndefined();
+    objects.removeById(small.id);
+    const large = draw('beaver-lodge', [[LAKE.x - 1.2, LAKE.z], [LAKE.x + 1.2, LAKE.z]]);
+    expect(Number(large.data.scale)).toBeCloseTo(1.5, 1);
+    // Sie ragt aus dem Wasser und steht auf dem Grund
+    const box = new THREE.Box3().setFromObject(large.object3D);
+    expect(box.max.y).toBeGreaterThan(WATER_LEVEL + 1);
+    expect(box.min.y).toBeLessThan(ground.getHeightAt(LAKE.x, LAKE.z));
+    updateObstacles();
+    const { radius } = getLodges(objects.getAll())[0];
+    expect(radius).toBeCloseTo(1.05 * Number(large.data.scale), 5);
+    const duck = draw('duck', [[LAKE.x - 3, LAKE.z]], 2);
+    const fish = draw('fish', [[LAKE.x + 3, LAKE.z - 1], [LAKE.x + 3, LAKE.z + 1]], 4);
+    run(300, () => {
+      for (const p of [worldOf(duck.object3D), ...fish.getTouchPoints!()]) {
+        expect(getGap(p, LAKE)).toBeGreaterThan(radius + 0.1);
+      }
+    });
   });
 });
 

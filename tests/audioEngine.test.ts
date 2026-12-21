@@ -140,6 +140,10 @@ describe('Geräusche am Wasser', () => {
     // Springen viele Fische kurz nacheinander, platscht es trotzdem nur ab und zu
     for (let i = 0; i < 5; i++) engine.playOnce('splash');
     expect(loaded.filter((url) => url.includes('splash'))).toHaveLength(1);
+    // Ein Biber darf währenddessen klatschen: Jedes Geräusch hat seine eigene Pause
+    for (let i = 0; i < 5; i++) engine.playOnce('slap');
+    expect(loaded.filter((url) => url.includes('beaver_slap'))).toHaveLength(1);
+    expect(loaded.filter((url) => url.includes('beaver_gnaw'))).toEqual([]);
     engine.dispose();
   });
 });

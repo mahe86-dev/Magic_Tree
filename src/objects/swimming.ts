@@ -1,5 +1,6 @@
-import type { FloatingObstacle, SceneWater } from '../environment/GroundClearing';
+import type { FloatingObstacle, Lodge, SceneWater } from '../environment/GroundClearing';
 import { randRange } from '../utils/rng';
+import { getStandRadius } from './groundFollow';
 import { readScale } from './objectPose';
 
 export interface SwimStyle {
@@ -47,6 +48,20 @@ export function getFloatingObstacles(
     const spots = (Array.isArray(data.spots) ? data.spots : [data]) as Point[];
     return spots.map(({ x, z }) => ({ x, z, radius: radius * (readScale(data) ?? 1) }));
   });
+}
+
+/** Biberburgen: Um sie schwimmen alle herum, auch die Fische; nur Biber dürfen hinein */
+export function getLodges(
+  objects: ReadonlyArray<{ pluginId: string; data: Record<string, unknown> }>
+): Lodge[] {
+  return objects
+    .filter(({ pluginId }) => pluginId === 'beaver-lodge')
+    .map(({ pluginId, data }) => ({
+      x: Number(data.x),
+      z: Number(data.z),
+      radius: getStandRadius(pluginId, data),
+      heading: Number(data.facingY)
+    }));
 }
 
 const turnTo = (from: number, to: number): number => {
@@ -138,6 +153,19 @@ export class Swimmer {
       this.timer = 0.3;
       this.speed *= 0.4;
     }
+  }
+
+  /** Bricht gleich zu einem neuen Ziel auf, statt sich noch auszuruhen */
+  public setOff(): void {
+    if (this.water) this.chooseTarget(this.water);
+  }
+
+  /** Schwimmt zu einer bestimmten Stelle; false = der Weg dorthin ist nicht frei */
+  public headFor(target: Point): boolean {
+    if (!this.water || !this.isPathFree(this.water, target)) return false;
+    this.target = { ...target };
+    this.timer = 0;
+    return true;
   }
 
   /** Nimmt das Tier aus dem Wasser, damit ihm niemand mehr ausweicht */

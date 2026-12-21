@@ -29,12 +29,17 @@ export type ObjectGround = GroundShape & Pick<GroundClearing, 'getNormalAt' | 'f
 /** Was man von einem Objekt wissen muss, um es richtig auf den Boden oder ins Wasser zu setzen */
 export type Placeable = Pick<SceneObjectPlugin, 'id' | 'waterHabit'>;
 
+/** Halbmesser einer Biberburg auf Höhe des Wassers */
+export const LODGE_RADIUS = 1.05;
+
 const ANIMAL_RADIUS: Record<string, number> = {
   fawn: 0.22,
   doe: 0.35,
   stag: 0.4,
   badger: 0.22,
   duck: 0.3,
+  beaver: 0.32,
+  'beaver-lodge': LODGE_RADIUS,
   fish: 0.3
 };
 /** So weit bleiben Tiere vom Wasser weg bzw. Wassertiere vom Ufer */
@@ -301,12 +306,11 @@ export class GroundFollower {
         else changed.set(inst, data);
         continue;
       }
-      if (this.isStranded(inst)) {
-        changed.set(inst, inst.data);
+      const shift = this.getStandShift(inst, registry.get(inst.pluginId));
+      if (Math.abs(shift) < 1e-4) {
+        if (this.isStranded(inst)) changed.set(inst, inst.data);
         continue;
       }
-      const shift = this.getStandShift(inst, registry.get(inst.pluginId));
-      if (Math.abs(shift) < 1e-4) continue;
       const key = inst.data.cy === undefined ? 'y' : 'cy';
       changed.set(inst, { ...inst.data, [key]: Number(inst.data[key]) + shift });
       if (registry.get(inst.pluginId)?.category !== 'stones') continue;
@@ -363,7 +367,10 @@ export class GroundFollower {
   /** Ist ein Wassertier dorthin geschwommen, wo jetzt Land ist? Dann fängt es an seinem Platz neu an. */
   private isStranded(inst: PlacedObjectInstance): boolean {
     const { waterHabit, roams } = this.objects.registry.get(inst.pluginId) ?? {};
-    const isSwimming = waterHabit === 'lives' && (roams || inst.getTouchPoints !== undefined);
+    const livesInWater =
+      waterHabit === 'lives' ||
+      (waterHabit === 'floats' && this.before.isWater(Number(inst.data.x), Number(inst.data.z)));
+    const isSwimming = livesInWater && (roams || inst.getTouchPoints !== undefined);
     if (!isSwimming) return false;
     return (inst.getTouchPoints?.() ?? [inst.object3D.position]).some(({ x, z }) => !this.ground.isWater(x, z));
   }

@@ -1,4 +1,5 @@
 import type { SkyMood, WeatherType } from '../core/AppState';
+import type { MovementSound } from '../objects/types';
 
 export type AnimalSoundGroup =
   | 'owl'
@@ -36,11 +37,39 @@ interface AnimalSoundSpec {
   dayBoost?: number;
 }
 
-/** Ein Fisch platscht ins Wasser; der Aufschlag kommt ohne Einblenden */
-const SPLASH_SOUND = { gain: 0.2, reverbSend: 0.14, fadeIn: 0.004 };
-const SPLASH_FILES = ['audio/fish_splash_1.mp3', 'audio/fish_splash_2.mp3'];
-/** So lange bleibt es nach einem Platscher mindestens still, auch wenn viele Fische springen */
-const SPLASH_PAUSE = 5;
+interface MovementSoundSpec {
+  files: string[];
+  gain: number;
+  reverbSend: number;
+  /** Ein Aufschlag kommt ohne Einblenden */
+  fadeIn: number;
+  /** So lange bleibt es danach mindestens still, auch wenn sich viele Tiere bewegen (Sekunden) */
+  pause: number;
+}
+
+const MOVEMENT_SOUND_SPECS: Record<MovementSound, MovementSoundSpec> = {
+  splash: {
+    files: ['audio/fish_splash_1.mp3', 'audio/fish_splash_2.mp3'],
+    gain: 0.2,
+    reverbSend: 0.14,
+    fadeIn: 0.004,
+    pause: 5
+  },
+  slap: {
+    files: ['audio/beaver_slap_1.mp3', 'audio/beaver_slap_2.mp3'],
+    gain: 0.3,
+    reverbSend: 0.24,
+    fadeIn: 0.004,
+    pause: 6
+  },
+  gnaw: {
+    files: ['audio/beaver_gnaw_1.mp3', 'audio/beaver_gnaw_2.mp3'],
+    gain: 0.2,
+    reverbSend: 0.12,
+    fadeIn: 0.05,
+    pause: 20
+  }
+};
 const BROOK_FILE = 'audio/brook_loop.mp3';
 /**
  * Das Plätschern wiederholt sich nach dieser Zeit. Die Datei läuft etwas länger weiter, damit die
@@ -215,7 +244,7 @@ export class AudioEngine {
 
   private animalTimers = new Map<AnimalSoundGroup, number>();
   private globalSfxCooldown = 3.5;
-  private splashCooldown = 0;
+  private readonly movementCooldowns = new Map<MovementSound, number>();
 
   // Geladene SFX-AudioBuffer (lazy-loaded & gecacht)
   private readonly bufferCache = new Map<string, AudioBuffer | null>();
@@ -346,7 +375,7 @@ export class AudioEngine {
 
     // 4. Vereinzelte, asset-abhängige Tiergeräusche
     this.globalSfxCooldown = Math.max(0, this.globalSfxCooldown - safeDt);
-    this.splashCooldown = Math.max(0, this.splashCooldown - safeDt);
+    for (const [id, left] of this.movementCooldowns) this.movementCooldowns.set(id, left - safeDt);
     for (const group of this.activeGroups) {
       const prev = this.animalTimers.get(group) ?? 10;
       const next = prev - safeDt;
@@ -366,13 +395,14 @@ export class AudioEngine {
   }
 
   /** Spielt ein kurzes Geräusch, das zu einer Bewegung in der Szene gehört */
-  public playOnce(id: 'splash'): void {
-    if (id !== 'splash' || this.splashCooldown > 0 || this.volume <= 0.005) return;
+  public playOnce(id: MovementSound): void {
+    if ((this.movementCooldowns.get(id) ?? 0) > 0 || this.volume <= 0.005) return;
     if (!this.ctx || this.ctx.state !== 'running') return;
-    this.splashCooldown = SPLASH_PAUSE;
-    const file = SPLASH_FILES[Math.floor(Math.random() * SPLASH_FILES.length)];
+    const spec = MOVEMENT_SOUND_SPECS[id];
+    this.movementCooldowns.set(id, spec.pause);
+    const file = spec.files[Math.floor(Math.random() * spec.files.length)];
     const cached = this.bufferCache.get(file);
-    if (cached) this.playBuffer(cached, SPLASH_SOUND);
+    if (cached) this.playBuffer(cached, spec);
     // Zu spät nachgeladen passt es nicht mehr zur Bewegung: Dann erst beim nächsten Mal
     else void this.loadAudioBuffer(file);
   }

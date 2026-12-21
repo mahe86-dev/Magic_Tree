@@ -71,7 +71,7 @@ import { readScale } from './objects/objectPose';
 import { SceneObjectManager } from './objects/ObjectRegistry';
 import { createDefaultObjectRegistry } from './objects/plugins';
 import { createDefaultClearingStonePayloads } from './objects/plugins/StonePlugins';
-import { getFloatingObstacles } from './objects/swimming';
+import { getFloatingObstacles, getLodges } from './objects/swimming';
 import type { PlacementPayload } from './objects/types';
 import { createPresetSketch, SPECIES_CONFIGS, SPECIES_LIST } from './tree/species';
 import { generateTreeFromSketch } from './tree/TreeGenerator';
@@ -100,6 +100,8 @@ const GROUND_ONLY_PLUGIN_IDS = new Set([
   'doe',
   'stag',
   'duck',
+  'beaver',
+  'beaver-lodge',
   'frog',
   'fish',
   'dragonfly',
@@ -279,6 +281,7 @@ function bootstrap(): void {
     );
     shedLeaves.setFootprints(footprints);
     groundClearing.setFloatingObstacles(getFloatingObstacles(objectManager.getAll()));
+    groundClearing.setLodges(getLodges(objectManager.getAll()));
   };
 
   /** Liegt Schnee, sind auch Seen und Flüsse zugefroren */

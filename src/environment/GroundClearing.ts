@@ -50,6 +50,8 @@ export interface SceneWater {
   getSwimRoom: (x: number, z: number, isDiving: boolean) => number;
   /** Strömung; die Länge ist ihre Stärke (0–1) */
   getFlow: (x: number, z: number) => { x: number; z: number };
+  /** Die nächste Biberburg, deren Mitte höchstens `reach` Meter entfernt ist */
+  findLodge: (x: number, z: number, reach: number) => Lodge | null;
 }
 
 /** Was auf dem Wasser treibt und Enten im Weg ist */
@@ -57,6 +59,12 @@ export interface FloatingObstacle {
   x: number;
   z: number;
   radius: number;
+}
+
+/** Eine Biberburg: Sie reicht bis zum Grund und hat einen Eingang */
+export interface Lodge extends FloatingObstacle {
+  /** Richtung, in die der Eingang zeigt: 0 = +z, wie `rotation.y` */
+  heading: number;
 }
 
 export interface StoneFootprint {
@@ -140,6 +148,7 @@ export class GroundClearing implements GroundShape, SceneWater {
   private season: Season = 'summer';
   private stones: FloatingObstacle[] = [];
   private floating: FloatingObstacle[] = [];
+  private lodges: Lodge[] = [];
   public readonly terrain = new TerrainMap();
   public readonly water = new WaterMap();
   private readonly axis = createGroundAxis();
@@ -338,7 +347,7 @@ export class GroundClearing implements GroundShape, SceneWater {
   public getSwimRoom = (x: number, z: number, isDiving: boolean): number => {
     let room = this.getShoreDistance(x, z);
     if (room === 0) return 0;
-    for (const obstacles of isDiving ? [this.stones] : [this.stones, this.floating]) {
+    for (const obstacles of [this.stones, this.lodges, isDiving ? [] : this.floating]) {
       for (const o of obstacles) room = Math.min(room, Math.hypot(x - o.x, z - o.z) - o.radius);
     }
     return room;
@@ -347,6 +356,22 @@ export class GroundClearing implements GroundShape, SceneWater {
   public setFloatingObstacles(obstacles: FloatingObstacle[]): void {
     this.floating = obstacles;
   }
+
+  public setLodges(lodges: Lodge[]): void {
+    this.lodges = lodges;
+  }
+
+  public findLodge = (x: number, z: number, reach: number): Lodge | null => {
+    let best: Lodge | null = null;
+    let bestDistance = reach;
+    for (const lodge of this.lodges) {
+      const distance = Math.hypot(lodge.x - x, lodge.z - z);
+      if (distance > bestDistance) continue;
+      best = lodge;
+      bestDistance = distance;
+    }
+    return best;
+  };
 
   public getFlow = (x: number, z: number): { x: number; z: number } => this.water.getFlowVectorAt(x, z);
 
