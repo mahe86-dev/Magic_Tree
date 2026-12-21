@@ -10,7 +10,7 @@ import type {
   VolumeZoneHit
 } from '../editor/ProjectionMapper';
 import type { PerchPoint, TreeSkeleton } from '../tree/types';
-import type { TreeChange } from './treeAttachment';
+import type { SurfaceSpot, TreeChange } from './treeAttachment';
 
 export type PlacementMode =
   | 'branch-stroke'
@@ -96,6 +96,17 @@ export interface SceneObjectPlugin {
     data: Record<string, unknown>,
     ctx: ObjectSceneContext
   ): PlacedObjectInstance | null;
+  /**
+   * Nur für `movement: 'bark'`: Rückt eine angetippte Stelle dorthin, wo das Objekt richtig sitzt
+   * (Türen stehen auf dem Boden, Fenster schauen gerade vom Stamm weg). null = hier passt es nicht.
+   * @param touched Rinde unter dem Finger, von vorn nach hinten
+   */
+  fitToTrunk?(
+    touched: SurfaceSpot[],
+    scale: number,
+    skeleton: TreeSkeleton,
+    getGroundHeight?: (x: number, z: number) => number
+  ): SurfaceSpot | null;
   /**
    * Überträgt die gespeicherten Daten fest am Baum wachsender Objekte (Lianen, Efeu, Moos, Pilze)
    * auf einen neu gewachsenen Baum. null = unverändert, das Objekt bleibt stehen.

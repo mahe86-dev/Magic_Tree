@@ -215,8 +215,8 @@ export class EditOverlay {
 
     ctx.save();
     // 2D-Projektion des echten 3D-Astskeletts als leuchtende Orientierung zeichnen.
-    // Für alles am Wasser spielen die Äste keine Rolle
-    const segments = state.objectCategory === 'water' ? [] : this.currentSkeleton.segments;
+    // Am Wasser spielen die Äste keine Rolle, und am Stamm verdeckten sie Türen und Fenster
+    const segments = state.objectView === 'tree' ? this.currentSkeleton.segments : [];
     for (const seg of segments) {
       const a = projectWorldToScreen(seg.start, camera, this.width, this.height);
       const b = projectWorldToScreen(seg.end, camera, this.width, this.height);
@@ -600,6 +600,9 @@ export class EditOverlay {
         return 'rgba(224, 154, 96, 0.92)';
       case 'firefly':
         return 'rgba(250, 240, 118, 0.45)';
+      case 'gnome-door':
+      case 'gnome-window':
+        return 'rgba(255, 196, 112, 0.9)';
       case 'erase':
         return 'rgba(255, 102, 102, 0.65)';
       default:

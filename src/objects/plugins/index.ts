@@ -12,6 +12,8 @@ import {
   TulipPlugin
 } from './FlowerPlugins';
 import { FrogPlugin } from './FrogPlugin';
+import { GnomeDoorPlugin } from './GnomeDoorPlugin';
+import { GnomeWindowPlugin } from './GnomeWindowPlugin';
 import { IvyPlugin } from './IvyPlugin';
 import { LianaPlugin } from './LianaPlugin';
 import { MolePlugin } from './MolePlugin';
@@ -79,5 +81,7 @@ export function createDefaultObjectRegistry(): ObjectRegistry {
   registry.register(QuartzPlugin);
   // Magie
   registry.register(FireflyPlugin);
+  registry.register(GnomeDoorPlugin);
+  registry.register(GnomeWindowPlugin);
   return registry;
 }

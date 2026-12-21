@@ -188,7 +188,7 @@ describe('Objekte wiederherstellen', () => {
 
   function placeOneOfEach(manager: SceneObjectManager, tree: { skeleton: TreeSkeleton }): void {
     registry.getAll().forEach((plugin, i) => {
-      const onBark = plugin.id === 'ivy' || plugin.id === 'tree-mushroom';
+      const onBark = plugin.id === 'ivy' || plugin.movement === 'bark';
       const ground = (x: number) => ({
         position: new THREE.Vector3(x, 0, 2 + i * 0.1),
         normal: new THREE.Vector3(0, 1, 0)

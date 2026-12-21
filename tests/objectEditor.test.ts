@@ -30,8 +30,8 @@ camera.position.set(0, 4.35, 29);
 camera.lookAt(0, 4.35, 0);
 camera.updateMatrixWorld(true);
 
-function barkHit(): { position: THREE.Vector3; normal: THREE.Vector3 } {
-  const ray = new THREE.Raycaster(new THREE.Vector3(trunk.start.x, trunk.start.y, 9), new THREE.Vector3(0, 0, -1));
+function barkHit(y = trunk.start.y): { position: THREE.Vector3; normal: THREE.Vector3 } {
+  const ray = new THREE.Raycaster(new THREE.Vector3(trunk.start.x, y, 9), new THREE.Vector3(0, 0, -1));
   const hit = ray.intersectObject(tree.barkMesh, true)[0];
   return { position: hit.point, normal: hit.face!.normal.clone() };
 }
@@ -67,13 +67,14 @@ function createEditor() {
     onMessage: (text) => messages.push(text)
   });
   const place = (pluginId: string, x = 3, z = 3): PlacedObjectInstance => {
-    const onTree = pluginId === 'ivy' || pluginId === 'tree-mushroom';
+    const onTree = pluginId === 'ivy' || registry.get(pluginId)?.movement === 'bark';
     const ground = (dx: number) => ({
       position: new THREE.Vector3(x + dx, groundHeight(x + dx, z), z),
       normal: new THREE.Vector3(0, 1, 0)
     });
     const payload: PlacementPayload = {
-      surfaceHits: onTree ? [barkHit()] : [ground(0), ground(0.8)],
+      // Hoch genug, dass auch eine doppelt so große Tür noch über dem Boden schwebt
+      surfaceHits: onTree ? [barkHit(pluginId === 'gnome-door' ? 2 : undefined)] : [ground(0), ground(0.8)],
       branchAnchors: branchEnds.slice(0, 3).map((position) => ({ position, segmentId: 0, dropLength: 1 })),
       branchArches: [],
       perchPoint: tree.skeleton.perchPoints.find((p) => p.occupiedBy === null),

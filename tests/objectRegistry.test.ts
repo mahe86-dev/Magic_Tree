@@ -9,7 +9,7 @@ import { generateTreeFromSketch } from '../src/tree/TreeGenerator';
 import type { TreeSkeleton } from '../src/tree/types';
 
 describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
-  it('enthält alle 32 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
+  it('enthält alle 34 Baukasten-Plugins sauber in Kategorien gruppiert', () => {
     const registry = createDefaultObjectRegistry();
     expect(registry.getByCategory('animals').map((p) => p.id)).toEqual([
       'owl',
@@ -52,7 +52,7 @@ describe('ObjectRegistry & modulare Erweiterbarkeit', () => {
       'limestone',
       'quartz'
     ]);
-    expect(registry.getByCategory('magic').map((p) => p.id)).toEqual(['firefly']);
+    expect(registry.getByCategory('magic').map((p) => p.id)).toEqual(['firefly', 'gnome-door', 'gnome-window']);
   });
 
   it('erzeugt gezeichnete Steine formgetreu und löscht nur Steine beim Kategorie-Leeren', () => {

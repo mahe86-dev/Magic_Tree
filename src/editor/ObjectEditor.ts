@@ -21,10 +21,17 @@ import {
 import type { SceneObjectManager } from '../objects/ObjectRegistry';
 import { getSurfaceHeight } from '../environment/GroundClearing';
 import { findPlantsOnStone } from '../objects/stonePlants';
-import type { SurfaceSpot } from '../objects/treeAttachment';
+import { toSurfaceSpot, type SurfaceSpot } from '../objects/treeAttachment';
 import type { PlacedObjectInstance, SceneObjectPlugin } from '../objects/types';
 import type { TreeSkeleton } from '../tree/types';
-import { mapTapToPerchPoint, projectWorldToScreen, screenToNdc, type ScreenPoint } from './ProjectionMapper';
+import {
+  mapTapToBarkHits,
+  mapTapToPerchPoint,
+  projectWorldToScreen,
+  screenToNdc,
+  type ScreenPoint,
+  type SurfaceHit
+} from './ProjectionMapper';
 
 export interface ObjectEditorHost {
   objects: SceneObjectManager;
@@ -456,13 +463,14 @@ export class ObjectEditor {
     }
 
     if (plugin.movement === 'bark') {
-      const hit = tree && this.castRay(pt).intersectObject(tree.barkMesh, true)[0];
-      if (!hit?.face) return null;
-      const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      const hits = tree ? mapTapToBarkHits(pt, tree.barkMesh, camera, width, height) : [];
+      const hit = plugin.fitToTrunk ? this.fitToTrunk(plugin, hits, from.scale) : hits[0];
+      if (!hit) return null;
+      const { position: center, normal } = hit;
       const old = meanNormal(inst.data);
       return {
         ...from,
-        center: hit.point.clone(),
+        center,
         rotY: from.rotY + Math.atan2(normal.x, normal.z) - Math.atan2(old.x, old.z)
       };
     }
@@ -525,6 +533,21 @@ export class ObjectEditor {
     }
   }
 
+  /** Rückt Tür oder Fenster an die passende Stelle; null = dort ist kein Platz dafür */
+  private fitToTrunk(plugin: SceneObjectPlugin, hits: SurfaceHit[], scale: number): SurfaceHit | null {
+    const skeleton = this.host.getTree()?.skeleton;
+    const spot =
+      skeleton &&
+      plugin.fitToTrunk?.(hits.map(toSurfaceSpot), scale, skeleton, (x, z) =>
+        this.host.ground.getHeightAt(x, z)
+      );
+    if (!spot) return null;
+    return {
+      position: new THREE.Vector3(spot.x, spot.y, spot.z),
+      normal: new THREE.Vector3(spot.nx, spot.ny, spot.nz)
+    };
+  }
+
   /** Gruppen (Blumen, Pilze) setzen jedes Pflänzchen einzeln auf den unebenen Boden bzw. die Rinde. */
   private createSnap(
     inst: PlacedObjectInstance,
@@ -532,6 +555,12 @@ export class ObjectEditor {
     to: TargetPose
   ): SurfaceSnap | undefined {
     if (!Array.isArray(inst.data.spots)) return undefined;
+    if (plugin.fitToTrunk) {
+      return (point, normal) => {
+        const fitted = this.fitToTrunk(plugin, [{ position: point, normal }], to.scale);
+        return { point: fitted?.position ?? point, normal: fitted?.normal ?? normal };
+      };
+    }
     if (plugin.category !== 'mushrooms') {
       return (point, normal) => {
         this.keepOutOfTrunk(point);
@@ -591,7 +620,8 @@ export class ObjectEditor {
     if (plugin.movement === 'bark' || isOnTree) {
       const size = this.host.getSize();
       const origin = projectWorldToScreen(from.center, this.host.getCamera(), size.width, size.height);
-      const gap = Math.max(40, this.getMark()?.radius ?? 0);
+      // Zwei Fenster sollen sich nicht überlappen, Pilze dürfen dicht beieinander wachsen
+      const gap = Math.max(40, (this.getMark()?.radius ?? 0) * (plugin.fitToTrunk ? 1.9 : 1));
       for (const [dx, dy] of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
         const pose = this.findPose(inst, plugin, from, { x: origin.x + dx * gap, y: origin.y + dy * gap });
         if (pose && pose.center.distanceTo(from.center) < 3) return pose;

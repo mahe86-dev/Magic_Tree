@@ -1,5 +1,6 @@
 import type { ShortGrassSpot } from '../environment/GrassField';
 import { readScale } from './objectPose';
+import type { SurfaceSpot } from './treeAttachment';
 
 interface GroundPoint {
   x: number;
@@ -29,6 +30,7 @@ export function getShortGrassSpots(
   getGroundHeight: (x: number, z: number) => number
 ): ShortGrassSpot[] {
   return objects.flatMap(({ pluginId, data }) => {
+    if (pluginId === 'gnome-door') return getDoorwaySpots(data, getGroundHeight);
     const clearance = CLEARANCE[pluginId];
     if (clearance === undefined) return [];
     const points = (Array.isArray(data.spots) ? data.spots : [data]) as GroundPoint[];
@@ -37,4 +39,19 @@ export function getShortGrassSpots(
       .filter((p) => Math.abs(p.y - getGroundHeight(p.x, p.z)) < MAX_HEIGHT_ABOVE_GROUND)
       .map(({ x, z }) => ({ x, z, radius }));
   });
+}
+
+/** Vor einer Tür am Stammfuß ist der Weg freigetreten; oben am Stamm stört kein Gras */
+function getDoorwaySpots(
+  data: Record<string, unknown>,
+  getGroundHeight: (x: number, z: number) => number
+): ShortGrassSpot[] {
+  const [door] = (data.spots ?? []) as SurfaceSpot[];
+  if (!door || door.y - getGroundHeight(door.x, door.z) > 1) return [];
+  const radius = 0.42 * (readScale(data) ?? 1);
+  return [0.6, 1.4].map((step) => ({
+    x: door.x + door.nx * radius * step,
+    z: door.z + door.nz * radius * step,
+    radius
+  }));
 }

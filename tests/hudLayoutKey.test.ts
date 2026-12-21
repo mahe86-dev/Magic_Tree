@@ -30,7 +30,7 @@ describe('HUD-Neuaufbau', () => {
       (s) => s.setFoliageStyle('abstract'),
       (s) => s.setTreeBrush('trunk'),
       (s) => s.setObjectCategory('plants'),
-      (s) => s.setActiveObjectTool('erase'),
+      (s) => (s.activeObjectTool = 'erase'),
       (s) => s.setSkyCategory('effects'),
       (s) => s.setSkyTool('aurora'),
       (s) => s.setAuroraPalette('rose'),

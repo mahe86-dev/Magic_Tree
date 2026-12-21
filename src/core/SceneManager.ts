@@ -10,7 +10,7 @@ export interface CameraTargetState {
 }
 
 /** Blick im Edit-Modus: auf den Baum, hoch in den Himmel, auf Baum und Boden oder von oben aufs Gelände */
-export type EditView = 'tree' | 'sky' | 'landscape' | 'terrain';
+export type EditView = 'tree' | 'trunk' | 'sky' | 'landscape' | 'terrain';
 
 /** Fester Blick für die Vorschaubilder, damit alle Bäume in der Galerie gleich groß wirken */
 const PORTRAIT_POSITION = new THREE.Vector3(2.6, 5, 17);
@@ -144,6 +144,16 @@ export class SceneManager {
         .copy(this.desiredTarget)
         .addScaledVector(front, Math.cos(elevation) * dist)
         .setY(Math.sin(elevation) * dist);
+    } else if (view === 'trunk') {
+      // Nah am Stamm und so, dass sein Fuß über dem Werkzeug-Dock zu sehen ist: Dort steht die Tür
+      const dist = aspect < 0.85 ? 20.5 : 17.4;
+      this.desiredFov = 24;
+      this.desiredTarget.set(0, 1.2, 0);
+      this.desiredPos.set(
+        Math.sin(this.editAngleRad) * dist,
+        4.2,
+        Math.cos(this.editAngleRad) * dist
+      );
     } else {
       const dist = 29 * portraitBoost;
       this.desiredFov = 24;

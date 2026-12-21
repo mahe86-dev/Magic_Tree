@@ -388,6 +388,22 @@ export function mapStrokeToSurfaceHits(
   return hits;
 }
 
+/** Alle Stellen, an denen der Finger auf Rinde trifft, von vorn nach hinten: erst der Zweig, dann der Stamm */
+export function mapTapToBarkHits(
+  pt: ScreenPoint,
+  barkMesh: THREE.Object3D,
+  camera: THREE.Camera,
+  width: number,
+  height: number
+): SurfaceHit[] {
+  raycaster.setFromCamera(ndcVec.copy(screenToNdc(pt, width, height)), camera);
+  return raycaster.intersectObject(barkMesh, true).flatMap(({ point, face, object }) =>
+    face
+      ? [{ position: point, normal: face.normal.clone().transformDirection(object.matrixWorld) }]
+      : []
+  );
+}
+
 /**
  * Findet den nächstgelegenen Sitzpunkt (PerchPoint) am Baum für eine 2D-Markierung (Eule / Spatz).
  * Liefert null, wenn die Markierung deutlich neben dem Baum liegt.

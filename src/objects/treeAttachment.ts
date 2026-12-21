@@ -29,6 +29,12 @@ export interface SurfaceSpot {
   nz: number;
 }
 
+/** Getroffene Stelle in der Form, in der sie gespeichert wird */
+export function toSurfaceSpot(hit: { position: THREE.Vector3; normal: THREE.Vector3 }): SurfaceSpot {
+  const { position: p, normal: n } = hit;
+  return { x: p.x, y: p.y, z: p.z, nx: n.x, ny: n.y, nz: n.z };
+}
+
 /**
  * Bis zu diesem Abstand zur Rinde gilt ein gemalter Punkt als "am Baum". Das Rindenmesh ist nur
  * 5- bis 8-eckig und liegt deshalb stellenweise etwas innerhalb des runden Astradius.

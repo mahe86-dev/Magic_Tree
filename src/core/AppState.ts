@@ -19,6 +19,8 @@ export type BaukastenFilterCategory =
   | 'plants'
   | 'stones'
   | 'magic';
+/** Kameraausschnitt im Baukasten: ganzer Baum, nah am Stamm oder schräg von oben */
+export type ObjectView = 'tree' | 'trunk' | 'terrain';
 
 export interface CloudStrokeData {
   id: string;
@@ -100,6 +102,7 @@ export interface AppStateSnapshot {
   treeSeed: number;
   objectCategory: BaukastenFilterCategory;
   activeObjectTool: string; // pluginId, 'move' oder 'erase'
+  objectView: ObjectView;
   editAngleDeg: number; // 0..360
   terrainTool: GroundTool;
   terrainBrushSize: TerrainBrushSize;
@@ -150,6 +153,7 @@ export class AppState {
   public treeSeed = 1337;
   public objectCategory: BaukastenFilterCategory = 'all';
   public activeObjectTool = 'liana';
+  public objectView: ObjectView = 'tree';
   public editAngleDeg = 0;
   public terrainTool: GroundTool = 'raise';
   public terrainBrushSize: TerrainBrushSize = 'medium';
@@ -178,6 +182,7 @@ export class AppState {
       treeSeed: this.treeSeed,
       objectCategory: this.objectCategory,
       activeObjectTool: this.activeObjectTool,
+      objectView: this.objectView,
       editAngleDeg: this.editAngleDeg,
       terrainTool: this.terrainTool,
       terrainBrushSize: this.terrainBrushSize,
@@ -245,11 +250,6 @@ export class AppState {
 
   public setObjectCategory(cat: BaukastenFilterCategory): void {
     this.objectCategory = cat;
-    this.emit();
-  }
-
-  public setActiveObjectTool(tool: string): void {
-    this.activeObjectTool = tool;
     this.emit();
   }
 

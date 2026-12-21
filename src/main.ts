@@ -7,6 +7,7 @@ import {
   type AuroraPaletteId,
   type BaukastenFilterCategory,
   type EditTab,
+  type ObjectView,
   type SerializedScene,
   type SkyBodyType,
   type SkyCategory,
@@ -36,6 +37,7 @@ import {
   mapStrokeToStoneShape,
   mapStrokeToSurfaceHits,
   mapStrokeToVolumeZone,
+  mapTapToBarkHits,
   mapTapToPerchPoint,
   type ScreenPoint
 } from './editor/ProjectionMapper';
@@ -642,13 +644,24 @@ function bootstrap(): void {
   const hasXRayFoliage = (): boolean =>
     state.mode === 'edit' && (state.editTab === 'objects' || state.editTab === 'terrain');
 
+  /** Welchen Ausschnitt der Baukasten zeigt, hängt davon ab, was man gerade setzt */
+  const getObjectView = (): ObjectView => {
+    // Von vorn ist ein See nur ein schmaler Streifen: Für alles am Wasser schräg von oben schauen
+    if (state.objectCategory === 'water') return 'terrain';
+    const plugin = registry.get(state.activeObjectTool);
+    if (plugin) return plugin.fitToTrunk ? 'trunk' : 'tree';
+    // „Bewegen“ und „Entfernen“ bleiben nah am Stamm, wenn man dort gerade etwas gesetzt hat
+    const canStay = state.objectCategory === 'magic' || state.objectCategory === 'all';
+    return canStay && state.objectView === 'trunk' ? 'trunk' : 'tree';
+  };
+
   const syncEditCameraAndVisuals = (): void => {
+    state.objectView = getObjectView();
     if (state.mode === 'edit') {
       const angle = state.editTab === 'tree' ? 0 : state.editAngleDeg;
       const views: Record<EditTab, EditView> = {
         tree: 'tree',
-        // Von vorn ist ein See nur ein schmaler Streifen: Für alles am Wasser schräg von oben schauen
-        objects: state.objectCategory === 'water' ? 'terrain' : 'tree',
+        objects: state.objectView,
         terrain: 'terrain',
         sky: state.skyCategory === 'season' ? 'landscape' : 'sky'
       };
@@ -720,9 +733,12 @@ function bootstrap(): void {
         );
         payload.branchAnchors = lianaHits.anchors;
         payload.branchArches = lianaHits.arches;
+      } else if (plugin.fitToTrunk) {
+        const tap = stroke[Math.floor(stroke.length / 2)];
+        payload.surfaceHits = mapTapToBarkHits(tap, currentTree.barkMesh, camera, width, height);
       } else if (plugin.placementMode === 'surface-paint') {
         const targets =
-          plugin.id === 'tree-mushroom'
+          plugin.movement === 'bark'
             ? [currentTree.barkMesh]
             : plugin.id === 'ivy'
               ? [currentTree.barkMesh, ...objectManager.getObjectsByCategory('stones')]
@@ -785,7 +801,11 @@ function bootstrap(): void {
         commitStep('objects', `${plugin.label} hinzugefügt`, `${plugin.label} entfernt`);
         hud.showToast(`${plugin.icon} ${plugin.label} hinzugefügt`);
       } else {
-        hud.showToast('Bitte direkt auf den passenden Bereich am Baum oder Boden malen');
+        hud.showToast(
+          plugin.fitToTrunk
+            ? 'Bitte auf eine freie Stelle am Stamm oder an einem dicken Ast tippen'
+            : 'Bitte direkt auf den passenden Bereich am Baum oder Boden malen'
+        );
       }
     },
 
@@ -1138,7 +1158,9 @@ function bootstrap(): void {
     },
 
     onSelectObjectTool(toolId) {
-      state.setActiveObjectTool(toolId);
+      state.activeObjectTool = toolId;
+      syncEditCameraAndVisuals();
+      state.emit();
     },
 
     onSetEditAngle(angleDeg) {
